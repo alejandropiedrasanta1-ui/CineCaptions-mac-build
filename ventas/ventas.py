@@ -87,8 +87,16 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from logo_ventas import icono_app, pixmap_logo   # ícono verde propio: no se confunde con el de CineCaptions
 
 APP = 'CineCaptions Ventas'
-VERSION = '2.11.1'   # (2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
+VERSION = '2.13'   # (2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
 API_POR_DEFECTO = 'https://cinecaptions.shop/pagos/admin.php'
+# 2.12: los productos que se ven con esta app (Configuración › Producto). Cada uno con su admin.php; la clave es la misma.
+PRODUCTOS = {'cinecaptions': ('CineCaptions', API_POR_DEFECTO),
+             'trailer': ('Tráiler automático', 'https://cinemaproductions.shop/pagos/admin.php'),
+             'reservas': ('Cinema Reservas', 'https://cinemaproductions.shop/reservas/pagos/admin.php'),
+             'cineslide': ('CineSlide', 'https://cinemaproductions.shop/cineslide/pagos/admin.php')}
+APIS_PRODUCTOS = {api for _n, api in PRODUCTOS.values()}
+# Los textos fijos (subtítulos) hablan de CineCaptions y de sus claves CC-: con otro producto, su nombre y su prefijo (si se sabe)
+PREFIJOS_CLAVE = {'cinecaptions': 'CC-', 'trailer': 'TA-', 'reservas': 'CR-', 'cineslide': 'CS-'}
 SITIO = 'https://cinecaptions.shop'   # (2.8: el enlace de un cupón, si el servidor no manda el suyo)
 DESCARGA = 'https://github.com/AlejandroPiedrasanta/CineCaptions-releases/releases/latest'
 NOTA_CLAVE = ('Está en CineCaptions_claves\\admin_ventas.txt' if os.name == 'nt' else
@@ -106,7 +114,9 @@ LIMITE_EQUIPOS = (1, 10)         # cuántas computadoras puede tener una licenci
 # Acciones que cambian algo en el servidor (o mandan correos): --captura nunca las llama
 ACCIONES_QUE_CAMBIAN = frozenset({'licencia_estado', 'liberar_equipo', 'reenviar_correo', 'marcar_reembolsado',
                                   'avisar_actualizacion', 'nota', 'limite', 'editar_cliente', 'error_visto',
-                                  'eliminar_venta', 'cupon_crear', 'cupon_editar', 'cupon_borrar', 'errores_borrar'})
+                                  'eliminar_venta', 'cupon_crear', 'cupon_editar', 'cupon_borrar', 'errores_borrar',
+                                  'licencia_crear'})
+EQUIPOS_REGALO = 2               # «Crear licencia»: computadoras de una licencia regalada (MAX_EQUIPOS de config.php)
 # 2.8: los cupones de descuento (pagos/cupones.php). Un código: de 2 a 32 letras, números, guiones o guiones bajos (como
 # codigo_cupon() de cupones.php). Un cupón del 100 % regala la licencia (cupon_gratis.php, sin pasar por Recurrente).
 CODIGO_CUPON = re.compile(r'[A-Z0-9][A-Z0-9_-]{1,31}')
@@ -540,6 +550,13 @@ def estado_fila_version(fila, ultima):
     return estado_de_version(fila.get('version'), ultima)
 
 
+def venta_regalada(venta):
+    """¿Es una licencia regalada desde la app? («Crear licencia», licencia_crear de admin.php: una venta pagada de $0 sin
+    cupón; las de Recurrente siempre cobran algo y las del cupón del 100 % guardan su código)."""
+    venta = venta or {}
+    return venta.get('monto') == 0 and not venta.get('cupon') and venta.get('estado') in ('pagado', 'reembolsado')
+
+
 def venta_eliminada(venta):
     """¿La venta está quitada de la lista y de los totales? (eliminar_venta de admin.php: no se borra, se puede restaurar).
     Como VENTA_VISIBLE de admin.php: un pago sin completar que se eliminó y que el cliente pagó DESPUÉS vuelve solo."""
@@ -706,7 +723,18 @@ class Configuracion:
         os.replace(temporal, self.ruta)
 
     @property
+    def producto(self):
+        p = self.datos.get('producto')
+        return p if p in PRODUCTOS else 'cinecaptions'
+
+    def guardar_producto(self, producto):
+        self.datos['producto'] = producto if producto in PRODUCTOS else 'cinecaptions'
+        self.guardar()
+
+    @property
     def api(self):
+        if self.producto != 'cinecaptions':   # 2.12: la API de ese producto (--api sigue mandando para pruebas)
+            return PRODUCTOS[self.producto][1]
         url = self.datos.get('api')
         if isinstance(url, str) and url.strip():
             try:
@@ -1503,6 +1531,15 @@ class ClienteApi:
 
     def cupon_borrar(self, cupon_id):
         return entero(self.llamar('cupon_borrar', id=cupon_id).get('borrado'))
+
+    def licencia_crear(self, correo, nombre=None, limite=EQUIPOS_REGALO, nota=None, enviar_correo=True):
+        """«Crear licencia»: una licencia regalada (admin.php la deja como una venta pagada de $0 sin cupón).
+        {licencia, pedido_id, correo_enviado (True/False; None si no se pidió mandarlo)}."""
+        r = self.llamar('licencia_crear', correo=correo, nombre=nombre, limite=limite, nota=nota,
+                        enviar_correo=bool(enviar_correo))
+        enviado = r.get('correo_enviado')
+        return {'licencia': normalizar_licencia(r.get('licencia')), 'pedido_id': entero_o_nada(r.get('pedido_id')),
+                'correo_enviado': None if enviado is None else enviado in (True, 1, '1', 'true')}
 
 
 # ---------------------------------------------------------------- Trabajo en segundo plano (cola de una petición)
@@ -5062,6 +5099,8 @@ class ModeloVentas(ModeloBase):
         # 2.8: debajo del monto, en violeta, el código del cupón con que se compró (la ayuda lo explica)
         if c == 'monto' and f.get('cupon'):
             return f['cupon']
+        if c == 'monto' and venta_regalada(f):   # («Crear licencia»: una licencia regalada, sin pago ni cupón)
+            return 'Regalada'
         return super().segunda(f, c)
 
     def ayuda(self, f, c):
@@ -5072,6 +5111,8 @@ class ModeloVentas(ModeloBase):
             descuento = f" (descuento de {dinero(f['descuento'], f['moneda'])})" if f.get('descuento') else ''
             gratis = '\nLicencia gratis: el cupón cubría el precio completo.' if f.get('monto') == 0 else ''
             return f"Comprada con el cupón {f['cupon']}{descuento}.{gratis}"
+        if c == 'monto' and venta_regalada(f):
+            return 'Licencia regalada desde la app («Crear licencia»): no pagó nada.'
         if c == 'fecha':
             partes = []
             if f['pagado']:
@@ -6620,6 +6661,122 @@ class DialogoCupon(QDialog):
     def _borrar(self):
         self.quiere_borrar = True
         super().accept()
+
+    def accept(self):
+        problema, campo = self._problema()
+        if problema:
+            self.error.setText(problema)
+            self.error.show()
+            campo.setFocus()
+            return
+        super().accept()
+
+
+class DialogoLicencia(QDialog):
+    """«Crear licencia»: una licencia regalada, sin pasar por Recurrente ni por un cupón. Pide el correo (obligatorio: ahí
+    llega la clave), el nombre, cuántas computadoras, una nota (solo la ve el dueño) y si se le manda la clave por correo
+    ahora. datos() da todo como lo pide licencia_crear."""
+
+    def __init__(self, parent, limite=EQUIPOS_REGALO, producto='cinecaptions'):
+        super().__init__(parent)
+        self.setWindowTitle('Crear licencia')
+        self.setModal(True)
+        self.setMinimumWidth(540)
+        lay = QVBoxLayout(self)
+        margenes_dialogo(lay)
+        cabeza_dialogo(lay, 'llave', 'Crear una licencia')
+        texto = etiqueta('Para regalar una licencia sin que pague. Sale en Ventas de ese programa como una venta de $0 y se '
+                         'maneja como cualquier otra: bloquear, liberar equipos, reenviar la clave…', 'suave')
+        texto.setWordWrap(True)
+        lay.addWidget(texto)
+        lay.addSpacing(4)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(12)
+        # El programa de la licencia (de entrada, el que se está viendo): cada uno tiene su servidor y sus claves
+        self.producto = QComboBox()
+        for clave_p, (nombre_p, _api) in PRODUCTOS.items():
+            self.producto.addItem(f"{nombre_p}  ·  claves {PREFIJOS_CLAVE.get(clave_p, '')}…", clave_p)
+        self.producto.setCurrentIndex(max(0, self.producto.findData(producto)))
+        self.producto.setMinimumHeight(36)
+        self.producto.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.producto.currentIndexChanged.connect(lambda _i: self._poner_producto())
+        self._actual = producto
+        self.aviso_producto = etiqueta('', 'suave')
+        self.aviso_producto.setWordWrap(True)
+        self.aviso_producto.setStyleSheet(f'color: {AVISO};')
+        grid.addWidget(etiqueta('Programa', 'suave'), 0, 0)
+        grid.addWidget(self.producto, 0, 1)
+        grid.addWidget(self.aviso_producto, 1, 1)
+        self.nombre = QLineEdit()
+        self.nombre.setMaxLength(MAX_NOMBRE)
+        self.nombre.setPlaceholderText('Nombre de la persona')
+        self.correo = QLineEdit()
+        self.correo.setMaxLength(MAX_NOMBRE)
+        self.correo.setPlaceholderText('nombre@gmail.com')
+        self.limite = QLineEdit(str(limite))
+        self.limite.setValidator(QIntValidator(*LIMITE_EQUIPOS, self))
+        self.limite.setMaxLength(2)
+        self.limite.setFixedWidth(90)
+        caja = QHBoxLayout()
+        caja.setSpacing(10)
+        caja.addWidget(self.limite)
+        caja.addWidget(etiqueta(f'computadoras (de {LIMITE_EQUIPOS[0]} a {LIMITE_EQUIPOS[1]})', 'suave'), 1)
+        self.nota = QLineEdit()
+        self.nota.setMaxLength(MAX_TEXTO)
+        self.nota.setPlaceholderText('Por qué se la diste (solo la ves tú)')
+        for n, (titulo, campo) in enumerate((('Nombre', self.nombre), ('Correo', self.correo), ('Equipos', caja),
+                                             ('Nota', self.nota)), start=2):
+            grid.addWidget(etiqueta(titulo, 'suave'), n, 0)
+            if isinstance(campo, QHBoxLayout):
+                grid.addLayout(campo, n, 1)
+            else:
+                grid.addWidget(campo, n, 1)
+        self.enviar = QCheckBox('Mandarle la clave por correo ahora')
+        self.enviar.setChecked(True)
+        grid.addWidget(self.enviar, 6, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        for campo in (self.nombre, self.correo, self.limite, self.nota):
+            campo.setMinimumHeight(36)
+            campo.textChanged.connect(lambda _t: self.error.hide())
+        self.error = etiqueta('', 'error')
+        self.error.setWordWrap(True)
+        self.error.hide()
+        lay.addWidget(self.error)
+        lay.addSpacing(8)
+        cancelar = boton('Cancelar')
+        self.btn_crear = crear = boton('Crear licencia', 'ok', tipo='primario')
+        crear.setDefault(True)
+        cancelar.clicked.connect(self.reject)
+        crear.clicked.connect(self.accept)
+        lay.addLayout(fila_botones(cancelar, crear))
+        self._poner_producto()
+        self.correo.setFocus()
+
+    def _poner_producto(self):
+        """El botón dice para qué programa es; si no es el que se está viendo, un aviso para no equivocarse."""
+        p = self.producto.currentData()
+        nombre = PRODUCTOS.get(p, ('', ''))[0]
+        self.btn_crear.setText(f' Crear licencia de {nombre}')
+        self.aviso_producto.setText(f'Ojo: ahora estás viendo {PRODUCTOS[self._actual][0]}. Esta licencia será de '
+                                    f'{nombre} y saldrá en sus ventas.' if p != self._actual and self._actual in PRODUCTOS
+                                    else '')
+        self.aviso_producto.setVisible(bool(self.aviso_producto.text()))
+
+    def datos(self):
+        return {'producto': self.producto.currentData(),
+                'correo': self.correo.text().strip(), 'nombre': ' '.join(self.nombre.text().split()) or None,
+                'limite': entero_o_nada(self.limite.text().strip()),
+                'nota': self.nota.text().strip() or None, 'enviar_correo': self.enviar.isChecked()}
+
+    def _problema(self):
+        d = self.datos()
+        if not correo_valido(d['correo']):
+            return 'Escribe un correo válido, por ejemplo nombre@gmail.com: ahí le llega la clave.', self.correo
+        if d['limite'] is None or not LIMITE_EQUIPOS[0] <= d['limite'] <= LIMITE_EQUIPOS[1]:
+            return f'Las computadoras tienen que ser de {LIMITE_EQUIPOS[0]} a {LIMITE_EQUIPOS[1]}.', self.limite
+        return None, None
 
     def accept(self):
         problema, campo = self._problema()
@@ -9415,6 +9572,16 @@ FALTA_SERVIDOR_ERRORES = ('Los errores de tus clientes aparecen cuando subas el 
                           '5.71, con errores.php).')
 FALTA_SERVIDOR_CUPONES = ('Los cupones aparecen cuando subas los archivos nuevos de pagos/ (admin.php, telemetria.php, '
                           'cupones.php, ver_cupon.php, cupon_gratis.php y comprar.php).')
+# «Crear licencia»: dónde vive el admin.php de cada producto (lo que hay que subir para que sepa crear licencias)
+CARPETAS_PAGOS = {'cinecaptions': 'pagos/ de cinecaptions.shop', 'trailer': 'pagos/ de cinemaproductions.shop',
+                  'reservas': 'reservas/pagos/ de cinemaproductions.shop', 'cineslide': 'cineslide/pagos/ de cinemaproductions.shop'}
+
+
+def falta_servidor_licencias(producto):
+    return (f'El servidor de {PRODUCTOS[producto][0]} todavía no sabe crear licencias: falta subir sus admin.php y comun.php '
+            f'nuevos ({CARPETAS_PAGOS.get(producto, "pagos/")}).')
+
+
 HOLGURA_ISLA = 16   # 2.7: lo que la isla deja libre junto al título y a «Exportar CSV» (si no cabe, cierra nombres)
 SERVIDOR_SIN_ELIMINAR = ('Tu servidor todavía no sabe eliminar ventas: falta subir el pagos/admin.php nuevo. La venta '
                          'sigue igual que antes.')
@@ -9461,6 +9628,8 @@ class VentanaPrincipal(QMainWindow):
         self.servidor_cupones = None     # 2.8: False = el admin.php publicado todavía no tiene los cupones
         self._cupon_en_camino = set()    # 2.8: cupones con un cambio enviado (otro clic no lo repite)
         self._cupon_a_elegir = None      # 2.8: el cupón recién creado, que se elige cuando llegue la lista
+        self._sin_crear_licencia = set()   # productos cuyo admin.php publicado todavía no sabe crear licencias (licencia_crear)
+        self._creando_licencia = False   # «Crear licencia» enviada (otro clic no la repite)
         self.dialogo_ficha = None        # 2.4: la ficha técnica de un equipo que se está viendo (DialogoFicha)
         self.errores_resumen = None      # cuántos errores sin ver hay (lo último que dijo el servidor; None: no lo manda)
         self.servidor_errores = None     # False: el admin.php publicado todavía no tiene la página Errores
@@ -9494,7 +9663,7 @@ class VentanaPrincipal(QMainWindow):
         self._auto = QTimer(self)
         self._auto.setInterval(AUTO_MS)
         self._auto.timeout.connect(self._actualizar_solo)
-        self.setWindowTitle(APP)
+        self.setWindowTitle(APP if self.config.producto == "cinecaptions" else f"{APP} · {PRODUCTOS[self.config.producto][0]}")
         self.setWindowIcon(icono_app())
         self.setMinimumSize(1100, 620)   # (más angosta, los filtros de Versiones y el panel ya no caben)
         self._armar_atajos()
@@ -9824,7 +9993,12 @@ class VentanaPrincipal(QMainWindow):
         pie.addWidget(self.lbl_pie_v)
         pie.addStretch(1)
         pie.addWidget(self.btn_mas)
-        return self._pagina(self._barra_tabla(self.fechas_v, self.filtro, self.buscar_v), self._marco(self.tabla_v), pie)
+        # «Crear licencia»: una licencia regalada (licencia_crear), a la derecha de la barra
+        self.btn_crear_licencia = boton('Crear licencia', 'mas', tipo='primario')
+        self.btn_crear_licencia.setToolTip('Regala una licencia sin que pague: sale en Ventas como una venta de $0')
+        self.btn_crear_licencia.clicked.connect(lambda: self.crear_licencia())
+        return self._pagina(self._barra_tabla(self.fechas_v, self.filtro, self.buscar_v, None, self.btn_crear_licencia),
+                            self._marco(self.tabla_v), pie)
 
     def _armar_versiones(self):
         """Arriba, la tarjeta que dice quién va atrasado y la acción de avisarles (PlanVersiones); abajo, un cliente por
@@ -10027,6 +10201,15 @@ class VentanaPrincipal(QMainWindow):
         menu = QMenu(self)
         a = menu.addAction(icono('llave'), 'Cambiar clave…')
         a.triggered.connect(self.cambiar_clave)
+        # 2.12: qué producto se ve (las mismas páginas; cada uno con sus ventas, licencias y equipos)
+        menu.addSeparator()
+        titulo = menu.addAction('Producto')
+        titulo.setEnabled(False)
+        for clave_p, (nombre_p, _api) in PRODUCTOS.items():
+            a = menu.addAction(nombre_p)
+            a.setCheckable(True)
+            a.setChecked(self.config.producto == clave_p)
+            a.triggered.connect(lambda _c=False, p=clave_p: self.cambiar_producto(p))
         # (2.3: sin «Cambiar dirección de la API…»: solo servía para probar con otro servidor; para eso está --api)
         menu.addSeparator()
         a = menu.addAction(icono('info'), f'Acerca de {APP}')
@@ -10057,7 +10240,7 @@ class VentanaPrincipal(QMainWindow):
             politica.setHorizontalPolicy(p._politica_h if i == self._indices[pagina] else QSizePolicy.Policy.Ignored)
             p.setSizePolicy(politica)
         self.lbl_titulo.setText(TITULOS.get(pagina) or next(texto for clave, _i, texto in PAGINAS if clave == pagina))
-        self.lbl_sub.poner(SUBTITULOS[pagina])
+        self.lbl_sub.poner(self._subtitulo(pagina))
         self.lado.setVisible(pagina not in ('resumen', 'cupones'))   # (2.8: Cupones, sin panel: la tabla a todo lo ancho)
         self.lado.setCurrentWidget(self.panel_error if pagina == 'errores' else self.panel)
         self.btn_exportar.setVisible(pagina in ('ventas', 'versiones', 'canjes'))
@@ -10342,7 +10525,14 @@ class VentanaPrincipal(QMainWindow):
         if self.cliente is None or plataforma_app() is None:
             return
         self._app_buscada = True
-        self.trabajos.iniciar(self.cliente.app_version, self._app_version_lista, lambda _e: None, clave='app_version')
+        self.trabajos.iniciar(self._cliente_app().app_version, self._app_version_lista, lambda _e: None, clave='app_version')
+
+    def _cliente_app(self):
+        """2.12: las versiones nuevas de esta app viven solo en el servidor de CineCaptions (pagos/ventas_app/): viendo otro
+        producto se preguntan allí, con la misma clave. Con --api (un servidor de prueba) se le pregunta a ese."""
+        if self.cliente is None or self.api_url not in APIS_PRODUCTOS or self.api_url == API_POR_DEFECTO:
+            return self.cliente
+        return ClienteApi(API_POR_DEFECTO, self.cliente.clave, solo_lectura=self.solo_lectura)
 
     def _app_version_lista(self, app):
         self.app_nueva = hay_version_nueva(app)
@@ -10363,7 +10553,7 @@ class VentanaPrincipal(QMainWindow):
         destino = Path(tempfile.mkdtemp(prefix='ccventas-nueva-')) / Path(archivo['archivo']).name
         d = VentanaInstalando(f'Actualizando a la {texto_version(app["version"])}', self)
         self._dialogo_nueva = d
-        cliente, propia = self.cliente, app_en_uso()
+        cliente, propia = self._cliente_app(), app_en_uso()
 
         def trabajo():
             try:
@@ -10426,6 +10616,7 @@ class VentanaPrincipal(QMainWindow):
         self.modelo_cup.cargar([])
         self.servidor_cupones = False
         self.btn_nuevo_cupon.setEnabled(False)
+        self._sin_crear_licencia.add(self.config.producto)
         self._vaciar_errores(FALTA_SERVIDOR)
         for tabla in (self.tabla_ver, self.tabla_av, self.tabla_cup):
             tabla.mensaje_vacio = FALTA_SERVIDOR_CUPONES if tabla is self.tabla_cup else FALTA_SERVIDOR
@@ -11435,7 +11626,8 @@ class VentanaPrincipal(QMainWindow):
             self.lbl_actualizado.setText('Todavía sin datos')
         zona = Reloj.zona()
         self.lbl_estado.setText(f'Servidor de prueba: {urllib.parse.urlsplit(self.api_url).netloc}'
-                                if self.api_url != API_POR_DEFECTO else '')
+                                if self.api_url not in APIS_PRODUCTOS else
+                                (PRODUCTOS[self.config.producto][0] if self.config.producto != 'cinecaptions' else ''))
         hora = fecha_mysql((self.resumen or {}).get('hora_servidor'))
         self.lbl_estado.setToolTip(f'Hora del servidor (MySQL): {hora.day} {MESES[hora.month - 1]} {hora.year}, '
                                    f'{hora:%H:%M} ({zona}). Las fechas se muestran en la hora de {ESTE_EQUIPO}.'
@@ -12237,6 +12429,41 @@ class VentanaPrincipal(QMainWindow):
         self._avisar('Clave guardada.')
         self.actualizar_todo()
 
+    def cambiar_producto(self, producto):
+        """2.12: ver las ventas de otro producto (CineCaptions, Tráiler automático, Cinema Reservas o CineSlide): su admin.php, la misma clave."""
+        if producto == self.config.producto and self.api_url == self.config.api:
+            return
+        if not self.captura:
+            try:
+                self.config.guardar_producto(producto)
+            except OSError as e:
+                self.statusBar().showMessage(f'No se pudo guardar la configuración: {e}', 8000)
+                return
+        else:
+            self.config.datos['producto'] = producto
+        self.api_url = self.config.api
+        self._poner_titulo()
+        self._vaciar_datos()
+        if self.cliente:
+            self.usar_clave(self.cliente.clave)
+            self.actualizar_todo()
+        self._poner_estado()
+        self._avisar(f'Ahora ves {PRODUCTOS[self.config.producto][0]}.')
+
+    def _poner_titulo(self):
+        nombre = PRODUCTOS[self.config.producto][0]
+        self.setWindowTitle(APP if self.config.producto == 'cinecaptions' else f'{APP} · {nombre}')
+        if hasattr(self, 'lbl_sub'):   # (el subtítulo nombra el producto: cambia con él)
+            self.lbl_sub.poner(self._subtitulo(self.pagina))
+
+    def _subtitulo(self, pagina):
+        """El subtítulo de la página con el nombre del producto que se ve (y el prefijo de sus claves, si se sabe)."""
+        texto, producto = SUBTITULOS[pagina], self.config.producto
+        if producto == 'cinecaptions':
+            return texto
+        prefijo = PREFIJOS_CLAVE.get(producto)
+        return texto.replace(' CC-', f' {prefijo}' if prefijo else '').replace('CineCaptions', PRODUCTOS[producto][0])
+
     def cambiar_api(self):
         d = DialogoApi(self, self.api_url)
         if d.exec() != QDialog.DialogCode.Accepted:
@@ -12270,6 +12497,7 @@ class VentanaPrincipal(QMainWindow):
         self.banda_servidor.hide()
         self.panel.mostrar_vacio()
         self.servidor_errores, self.error_elegido, self._licencia_pendiente = None, None, None
+        self._sin_crear_licencia.clear()   # (quizá ya se subió el admin.php nuevo)
         self.panel_error.mostrar_vacio()
         for modelo in (self.modelo_v, self.modelo_c, self.modelo_ver, self.modelo_av):
             modelo.cargar([])
@@ -12453,6 +12681,98 @@ class VentanaPrincipal(QMainWindow):
             a.setEnabled(puede)
             a.triggered.connect(funcion)
         return menu
+
+    # ---- «Crear licencia» (licencia_crear de admin.php): una licencia regalada, como una venta pagada de $0 sin cupón
+
+    def _dialogo_licencia(self):
+        d = DialogoLicencia(self, producto=self.config.producto)
+        return d if d.exec() == QDialog.DialogCode.Accepted else None
+
+    def _api_de_producto(self, producto):
+        """El admin.php de ese producto: el del que se está viendo (también con --api, el servidor de prueba) o el suyo."""
+        return self.api_url if producto == self.config.producto else PRODUCTOS[producto][1]
+
+    def crear_licencia(self):
+        """Pide los datos (también para qué programa), crea la licencia en el servidor de ese programa y copia su clave. Si es
+        del programa que se está viendo, la deja elegida en Ventas (con la licencia en el panel)."""
+        if self._creando_licencia:
+            return
+        if not self.cliente:
+            self._falta_clave()
+            return
+        if self._clave_mala:
+            self._mensaje('Primero cambia la clave',
+                          'El servidor rechazó la clave de administrador. Cámbiala en Configuración → Cambiar clave.')
+            return
+        if self.solo_lectura:
+            self._mensaje('Solo lectura', 'En modo captura la app no cambia nada en el servidor.', 'info')
+            return
+        d = self._dialogo_licencia()
+        if d is None:
+            return
+        datos = d.datos()
+        producto = datos.pop('producto', None)
+        producto = producto if producto in PRODUCTOS else self.config.producto
+        nombre, actual = PRODUCTOS[producto][0], producto == self.config.producto
+        if producto in self._sin_crear_licencia:
+            self._mensaje('Falta el servidor nuevo', falta_servidor_licencias(producto), 'info')
+            return
+        cliente = self.cliente if actual else ClienteApi(self._api_de_producto(producto), self.cliente.clave,
+                                                         solo_lectura=self.solo_lectura)
+        generacion = self._generacion
+        self._creando_licencia = True
+        self.btn_crear_licencia.setEnabled(False)
+        self._acciones += 1
+        self.statusBar().showMessage(f'Creando la licencia de {nombre}…')
+
+        def terminar():
+            self._creando_licencia = False
+            self.btn_crear_licencia.setEnabled(True)
+            self._acciones = max(0, self._acciones - 1)
+            self.statusBar().clearMessage()
+
+        def listo(r):
+            terminar()
+            if generacion != self._generacion:
+                return   # (de la clave o la API de antes)
+            lic = r.get('licencia') or {}
+            clave = lic.get('clave') or ''
+            if r['correo_enviado'] is False:
+                donde = 'en el panel' if actual else f'en el panel (Configuración › Producto › {nombre})'
+                self._mensaje('Licencia creada, pero sin correo',
+                              f'La licencia {clave} de {nombre} quedó creada, pero el servidor no pudo mandar el correo a '
+                              f"{datos['correo']}. La clave ya está copiada: pásasela tú, o vuelve a intentarlo con "
+                              f'«Reenviar clave» {donde}.')
+            correo = f" y le llegó por correo a {datos['correo']}" if r['correo_enviado'] else ''
+            self._copiar(clave, f'Licencia {clave} de {nombre} creada{correo}. La clave quedó copiada.')
+            self.accion_terminada.emit('licencia_crear', True)
+            if not actual:
+                return   # (sale en las ventas de ese programa: Configuración › Producto)
+            if self.buscar_v.text() or self.filtro.currentData() not in ('', 'pagado', 'todos'):
+                self.buscar_v.clear()   # (que la nueva no quede escondida por la búsqueda o el filtro)
+                self.filtro.setCurrentIndex(max(0, self.filtro.findData('')))
+            lid = lic.get('id')
+
+            def elegir(_bien):
+                filas = self.modelo_v.buscar('licencia_id', lid) if lid else []
+                if filas:
+                    self.ir_a('ventas')
+                    self._elegir_fila(self.tabla_v, self.modelo_v, filas[0])
+
+            self._cargar_ventas(fin=elegir)
+
+        def fallo(error):
+            terminar()
+            if isinstance(error, ApiError) and error.codigo == 401 and actual and generacion == self._generacion:
+                self._clave_rechazada(error)
+            if isinstance(error, ApiError) and error.desconocida:
+                self._sin_crear_licencia.add(producto)
+            self._mensaje(f'No se pudo crear la licencia de {nombre}',
+                          falta_servidor_licencias(producto) if producto in self._sin_crear_licencia
+                          else self._texto_fallo(error))
+            self.accion_terminada.emit('licencia_crear', False)
+
+        self.trabajos.iniciar(lambda: cliente.licencia_crear(**datos), listo, fallo)
 
     def exportar_csv(self):
         tabla = self._tabla_actual()

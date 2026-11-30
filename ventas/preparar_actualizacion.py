@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
-DESTINO = AQUI.parent / 'web' / 'pagos' / 'ventas_app'
+DESTINO = AQUI / 'WEB CINECAPTIONS' / 'web' / 'pagos' / 'ventas_app'
+INSTALADOR = AQUI.parent.parent / 'INSTALADOR'   # WEB CINEMA PRODUCTIONS\INSTALADOR (esto está en PROGRAMA\ventas app)
 
 
 def huella(ruta):
@@ -31,10 +32,10 @@ def huella(ruta):
 def main():
     version = re.search(r"^VERSION = '([0-9.]+)'", (AQUI / 'ventas.py').read_text(encoding='utf-8'), re.M).group(1)
     locales = {
-        'windows': (AQUI / 'Instalar CineCaptions Ventas.exe', f'Instalar_CineCaptions_Ventas_{version}.exe'),
-        'mac_applesilicon': (AQUI / f'CineCaptions_Ventas_Mac_AppleSilicon_{version}.dmg',
+        'windows': (INSTALADOR / 'Instalar CineCaptions Ventas.exe', f'Instalar_CineCaptions_Ventas_{version}.exe'),
+        'mac_applesilicon': (INSTALADOR / f'CineCaptions_Ventas_Mac_AppleSilicon_{version}.dmg',
                              f'CineCaptions_Ventas_Mac_AppleSilicon_{version}.dmg'),
-        'mac_intel': (AQUI / f'CineCaptions_Ventas_Mac_Intel_{version}.dmg', f'CineCaptions_Ventas_Mac_Intel_{version}.dmg'),
+        'mac_intel': (INSTALADOR / f'CineCaptions_Ventas_Mac_Intel_{version}.dmg', f'CineCaptions_Ventas_Mac_Intel_{version}.dmg'),
     }
     archivos, subir = {}, []
     for plataforma, (local, remoto) in locales.items():

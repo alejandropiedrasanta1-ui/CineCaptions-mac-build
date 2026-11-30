@@ -38,6 +38,7 @@ Uso:
   python servidor_prueba.py --sin-cupones        como el admin.php de antes de los cupones (app 2.8): sin cupones ni el
                                                  cupón de cada venta
   python servidor_prueba.py --sin-borrar-errores como el admin.php publicado con la app 2.9: sin errores_borrar
+  python servidor_prueba.py --sin-crear-licencia como el admin.php publicado con la app 2.12: sin licencia_crear
 Cupones (app 2.8): LANZAMIENTO (35 %, vencido, con las 3 ventas de $19), NAVIDAD (20 %, activo), AMIGOS100 (100 %, tope 5)
 y BLACKFRIDAY (40 %, pausado), con las acciones cupones, cupon_crear, cupon_editar y cupon_borrar.
 Los números de las ventas salen como texto ("2900"), igual que PDO en algunos servidores, para probar que la app los convierte.
@@ -89,6 +90,9 @@ ACCIONES_CUPONES = {'cupones', 'cupon_crear', 'cupon_editar', 'cupon_borrar'}
 # App 2.10: borrar errores (errores_borrar). Con --sin-borrar-errores (el admin.php publicado con la app 2.9) y los de antes, no está
 ACCIONES_BORRAR_ERRORES = {'errores_borrar'}
 ACCIONES_APP = {'app_version', 'app_descargar'}   # (app 2.11: las versiones nuevas de la propia app de ventas)
+# «Crear licencia» (licencia_crear): una licencia regalada, como una venta pagada de $0 sin cupón. Con --sin-crear-licencia
+# (el admin.php publicado con la app 2.12) y los de antes, no está
+ACCIONES_CREAR_LICENCIA = {'licencia_crear'}
 CAMPOS_CUPON = ('cupon_id', 'cupon', 'descuento')
 PRECIO = 2900                     # PRECIO_CENTAVOS de config.php
 CUPON_PRECIO_MINIMO = 100         # (el de cupones.php)
@@ -317,6 +321,7 @@ class Datos:
         self.sin_ventanas = False     # como el admin.php de la 5.72 (con las fichas, sin la captura de la ventana)
         self.sin_cupones = False      # como el admin.php de antes de los cupones (app 2.8): sin sus acciones ni campos
         self.sin_borrar_errores = False   # como el admin.php publicado con la app 2.9: sin errores_borrar
+        self.sin_crear_licencia = False   # como el admin.php publicado con la app 2.12: sin licencia_crear
         self.github_caido = False     # version_actual no puede leer GitHub
         self.tope_hora, self.ventana_tope, self.envios_tope = TOPE_AVISOS_HORA, 3600, []   # avisos por hora (global)
 
@@ -694,6 +699,11 @@ class Datos:
         """App 2.10: el admin.php nuevo borra errores (errores_borrar); el publicado con la 2.9 (--sin-borrar-errores) y los
         de antes, no."""
         return self.con_cupones and not self.sin_borrar_errores
+
+    @property
+    def con_crear_licencia(self):
+        """El admin.php nuevo crea licencias regaladas (licencia_crear); el de la 2.12 (--sin-crear-licencia) y los de antes, no."""
+        return self.con_borrar_errores and not self.sin_crear_licencia and not self.sin_app
 
     def cupon_real(self, cid):
         return next((c for c in self.cupones if c['id'] == cid), None)
@@ -1142,7 +1152,8 @@ def atender(datos, entrada):
             or (not datos.con_fichas and accion in ACCIONES_FICHAS)
             or (not datos.con_cupones and accion in ACCIONES_CUPONES)
             or (not datos.con_borrar_errores and accion in ACCIONES_BORRAR_ERRORES)
-            or (datos.sin_app and accion in ACCIONES_APP)):
+            or (datos.sin_app and accion in ACCIONES_APP)
+            or (not datos.con_crear_licencia and accion in ACCIONES_CREAR_LICENCIA)):
         return 400, {'error': 'Acción desconocida.'}
 
     if accion == 'resumen':
@@ -1529,6 +1540,37 @@ def atender(datos, entrada):
             datos.anotar('editar_cliente', lic['id'], 'Datos del cliente cambiados desde la app',
                          ' · '.join(c[1] for c in cambios) + '.')
         return 200, {'ok': True, 'licencia': _como_pdo(dict(lic))}
+
+    if accion == 'licencia_crear':
+        # Como admin.php: una licencia regalada queda como una venta pagada de $0 sin cupón (y su correo, si se pide)
+        nombre = _saneado(entrada.get('nombre') or '')
+        if entrada.get('nombre') is not None and not isinstance(entrada['nombre'], str) or len(nombre) > 190:
+            return 400, {'error': 'El nombre no es válido: puede tener hasta 190 caracteres.'}
+        correo = _valido(entrada.get('correo'))
+        if correo is None:
+            return 400, {'error': 'Escribe un correo válido: ahí le llega la clave.'}
+        limite = 2 if entrada.get('limite') in (None, '') else _entero(entrada.get('limite'))
+        if not 1 <= limite <= 10:
+            return 400, {'error': 'El límite tiene que ser de 1 a 10 computadoras.'}
+        nota = _saneado(entrada.get('nota') or '', True)
+        if entrada.get('nota') is not None and not isinstance(entrada['nota'], str) or len(nota) > 2000:
+            return 400, {'error': 'La nota es muy larga: el máximo son 2000 caracteres.'}
+        enviar = 'enviar_correo' not in entrada or _filtro_bool(entrada['enviar_correo'])
+        lid = len(datos.licencias) + 1
+        lic = {'id': lid, 'clave': _clave(f'regalo:{lid}:{correo}'), 'estado': 'activa', 'limite': limite, 'correo': correo,
+               'nombre': nombre or None, 'creada': _f(ahora), 'nota': nota or None, 'nota_fecha': _f(ahora) if nota else None}
+        datos.licencias.append(lic)
+        pid = len(datos.pedidos) + 1
+        enviado = (correo != CORREO_QUE_FALLA) if enviar else None
+        datos.pedidos.append({'id': pid, 'token': f'{pid:032x}', 'checkout_id': None, 'estado': 'pagado', 'correo': correo,
+                              'nombre': nombre or None, 'monto': 0, 'moneda': 'USD', 'pago_ids': None, 'licencia_id': lid,
+                              'correo_enviado': 1 if enviado else 0, 'creado': _f(ahora), 'pagado': _f(ahora),
+                              'eliminada': None, 'cupon_id': None, 'cupon': None, 'descuento': None})
+        datos.anotar('licencia_crear', lid, 'Licencia creada desde la app',
+                     f"Para {correo} · {limite} {'computadora' if limite == 1 else 'computadoras'} · "
+                     + ('sin mandar correo' if not enviar else 'clave enviada por correo' if enviado
+                        else 'no se pudo enviar el correo') + '.', pid)
+        return 200, {'ok': True, 'licencia': _como_pdo(dict(lic)), 'pedido_id': pid, 'correo_enviado': enviado}
 
     if accion == 'estadisticas':
         # Como ventas_por_dia de admin.php: cada día (el de Guatemala allá, el de esta PC aquí) de los últimos «dias»,
@@ -1954,7 +1996,8 @@ class Manejador(BaseHTTPRequestHandler):
 
 def crear(puerto=8799, clave=CLAVE, demora=0.0, sin_configurar=False, fallos_max=5, registro=False, utc=False,
           redirigir=None, viejo=False, github_caido=False, ahora=None, pocos=False, sin_errores=False, sin_fichas=False,
-          sin_ventanas=False, sin_cupones=False, sin_borrar_errores=False, app=None, sin_app=False):
+          sin_ventanas=False, sin_cupones=False, sin_borrar_errores=False, app=None, sin_app=False,
+          sin_crear_licencia=False):
     """Crea el servidor (sin arrancarlo). Sirve también para las pruebas automáticas.
     app (2.11): la versión nueva de la app de ventas, {'info': <version.json>, 'contenidos': {plataforma: bytes}};
     sin él, app_version dice que no hay ninguna. sin_app: como el admin.php de antes de las actualizaciones (2.10).
@@ -1972,6 +2015,7 @@ def crear(puerto=8799, clave=CLAVE, demora=0.0, sin_configurar=False, fallos_max
     srv.datos.viejo, srv.datos.github_caido, srv.datos.sin_errores = viejo, github_caido, sin_errores
     srv.datos.sin_fichas, srv.datos.sin_ventanas, srv.datos.sin_cupones = sin_fichas, sin_ventanas, sin_cupones
     srv.datos.sin_borrar_errores = sin_borrar_errores
+    srv.datos.sin_crear_licencia = sin_crear_licencia   # (como el admin.php publicado con la app 2.12: sin licencia_crear)
     srv.datos.sin_app = sin_app or viejo
     srv.datos.app_info = (app or {}).get('info')
     srv.app_contenidos = dict((app or {}).get('contenidos') or {})
@@ -2017,11 +2061,14 @@ def main():
     parser.add_argument('--sin-cupones', action='store_true', help='como el admin.php de antes de los cupones (app 2.8)')
     parser.add_argument('--sin-borrar-errores', action='store_true',
                         help='como el admin.php publicado con la app 2.9 (sin errores_borrar)')
+    parser.add_argument('--sin-crear-licencia', action='store_true',
+                        help='como el admin.php publicado con la app 2.12 (sin licencia_crear)')
     args = parser.parse_args()
     srv = crear(args.puerto, demora=args.demora, sin_configurar=args.sin_configurar, fallos_max=args.fallos_max, registro=True,
                 utc=args.utc, viejo=args.viejo, github_caido=args.github_caido, pocos=args.pocos,
                 sin_errores=args.sin_errores, sin_fichas=args.sin_fichas, sin_ventanas=args.sin_ventanas,
-                sin_cupones=args.sin_cupones, sin_borrar_errores=args.sin_borrar_errores)
+                sin_cupones=args.sin_cupones, sin_borrar_errores=args.sin_borrar_errores,
+                sin_crear_licencia=args.sin_crear_licencia)
     print(f'Servidor de prueba en http://127.0.0.1:{args.puerto}  (X-Admin-Clave: {CLAVE})', flush=True)
     try:
         srv.serve_forever()

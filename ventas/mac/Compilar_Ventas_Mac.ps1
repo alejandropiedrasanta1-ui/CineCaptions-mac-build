@@ -14,6 +14,10 @@ $programa = Split-Path -Parent $aqui                             # programa
 $raiz = (Resolve-Path (Join-Path $programa '..\..')).Path        # CineCaptions
 # (2026-11-16: el programa pasó a PROGRAMA\ y .github se quedó en la raíz del repositorio, un nivel más arriba)
 if (-not (Test-Path (Join-Path $raiz '.github\workflows'))) { $raiz = Split-Path -Parent $raiz }
+# (2026-11-30: la app de ventas vive en WEB CINEMA PRODUCTIONS/PROGRAMA/ventas app; el flujo de GitHub sigue en el repositorio de CineCaptions)
+if (-not (Test-Path (Join-Path $raiz '.github\workflows'))) { $raiz = 'E:\RECURSOS PREMIUN\CINECAPTIONS' }
+$instalador = Join-Path (Split-Path -Parent (Split-Path -Parent $programa)) 'INSTALADOR'   # WEB CINEMA PRODUCTIONS\INSTALADOR
+New-Item -ItemType Directory -Force $instalador | Out-Null
 $repo = 'AlejandroPiedrasanta/CineCaptions-mac-build'
 $espejo = Join-Path $env:USERPROFILE 'CineCaptions-mac-espejo'
 $flujo = 'ventas_mac.yml'
@@ -31,7 +35,7 @@ if (-not $SoloDescargar) {
     }
     Nativo { git -C $espejo pull -q --rebase }
     $destino = Join-Path $espejo 'ventas'
-    robocopy $programa $destino /MIR /XD build capturas capturas_mac instalador __pycache__ `
+    robocopy $programa $destino /MIR /XD build capturas capturas_mac instalador __pycache__ 'WEB CINECAPTIONS' `
         /XF *.exe *.dmg 'CineCaptions Ventas.spec' construir_instalador.ps1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy falló ($LASTEXITCODE)" }
     Set-Content -Path (Join-Path $destino '.gitattributes') -Value '*.sh text eol=lf' -Encoding ASCII
@@ -108,8 +112,8 @@ if ($cifrados) {
         Remove-Item $c.FullName -Force
     }
 }
-Get-ChildItem $programa -Filter 'CineCaptions_Ventas_Mac_*.dmg' | Remove-Item -Force      # la versión anterior se quita
-Get-ChildItem $tmp -Recurse -Filter '*.dmg' | ForEach-Object { Copy-Item $_.FullName $programa; Write-Host "    $($_.Name)" }
+Get-ChildItem $instalador -Filter 'CineCaptions_Ventas_Mac_*.dmg' | Remove-Item -Force      # la versión anterior se quita
+Get-ChildItem $tmp -Recurse -Filter '*.dmg' | ForEach-Object { Copy-Item $_.FullName $instalador; Write-Host "    $($_.Name)" }
 $capturas = Join-Path $programa 'capturas_mac'
 if (Test-Path $capturas) { Remove-Item -Recurse -Force $capturas }
 foreach ($n in 'AppleSilicon', 'Intel') {
@@ -120,4 +124,4 @@ foreach ($n in 'AppleSilicon', 'Intel') {
     }
 }
 Remove-Item -Recurse -Force $tmp
-Write-Host "`nListo: los .dmg en programa\ y las capturas de la app en Mac en programa\capturas_mac\" -ForegroundColor Green
+Write-Host "`nListo: los .dmg en INSTALADOR\ y las capturas de la app en Mac en programa\capturas_mac\" -ForegroundColor Green
