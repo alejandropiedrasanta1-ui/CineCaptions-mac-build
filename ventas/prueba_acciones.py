@@ -2954,7 +2954,7 @@ def prueba_isla():
     textos = [a.text() for a in m.actions() if not a.isSeparator()] if isinstance(m, v.QMenu) else None
     arriba = m.geometry().top() if m is not None else -1
     revisar(textos == ['Cambiar clave…', 'Producto'] + [n for n, _api in v.PRODUCTOS.values()]
-            + [f'Acerca de {v.APP}', 'Salir'] and w.pagina == 'resumen'
+            + ['Informe para soporte…', f'Acerca de {v.APP}', 'Salir'] and w.pagina == 'resumen'
             and arriba >= isla.mapToGlobal(v.QPoint(0, isla.height())).y(),
             'Configuración abre su menú (clave, producto, «Acerca de», salir) debajo de la isla, sin cambiar de página')
     # 2.12: el producto marcado es CineCaptions; elegir Tráiler cambia la API y el título, y volver deja todo como estaba
@@ -3998,6 +3998,96 @@ def prueba_actualizaciones():
                 'Mac: aplicar_dmg abre el .dmg, reemplaza la app y lo cierra')
 
 
+def prueba_conexion_y_registro():
+    """2.16: la conexión que se reutiliza (más rápida), el registro.log y el «Informe para soporte»."""
+    print('Conexión reutilizada, registro e informe para soporte')
+    aplicacion()
+    import socket as _socket
+    srv, url = servidor()
+    datos = srv.datos
+    c = v.ClienteApi(url, servidor_prueba.CLAVE)
+    c.resumen()
+    primera = c._con
+    c.ventas()
+    revisar(primera is not None and c._con is primera, 'dos peticiones seguidas van por la MISMA conexión (keep-alive)')
+    # el servidor la cerró mientras estaba quieta: una que solo lee se reintenta sola con una nueva
+    primera.sock.shutdown(_socket.SHUT_RDWR)
+    n = len(srv.acciones_recibidas)
+    c.resumen()
+    revisar(srv.acciones_recibidas[n:] == ['resumen'] and c._con is not None and c._con is not primera,
+            'conexión cerrada por el servidor: la que solo lee se reintenta sola, una vez')
+    # una que CAMBIA algo nunca se reintenta: si la conexión lleva > 2 s quieta, sale por una nueva
+    lic = datos.licencias[0]
+    antes = c._con
+    c._usada -= 5
+    c.llamar('nota', licencia_id=lic['id'], nota='desde una conexión nueva')
+    revisar(c._con is not antes, 'una acción que cambia algo, con la conexión quieta más de 2 s, sale por una nueva')
+    c._con.sock.shutdown(_socket.SHUT_RDWR)
+    c._usada = time.monotonic()
+    n = len(srv.acciones_recibidas)
+    try:
+        c.llamar('nota', licencia_id=lic['id'], nota='no debe repetirse')
+        e = None
+    except v.ApiError as x:
+        e = x
+    revisar(e is not None and e.codigo == 0 and srv.acciones_recibidas[n:].count('nota') <= 1,
+            f'si la conexión se cae al mandar una que cambia algo: error claro y NUNCA dos veces ({srv.acciones_recibidas[n:]})')
+    c.resumen()
+    revisar(c._con is not None, 'y la siguiente vuelve a conectar sola')
+
+    # El registro: errores y lentitudes, nunca la clave
+    ruta = v.REGISTRO.ruta()
+    try:
+        ruta.unlink()
+    except OSError:
+        pass
+    try:
+        v.ClienteApi(url, 'clave-que-no-es-1234567').resumen()
+    except v.ApiError:
+        pass
+    try:
+        v.ClienteApi('http://127.0.0.1:9/pagos/admin.php', servidor_prueba.CLAVE, tiempo=2).resumen()
+    except v.ApiError:
+        pass
+    texto = ruta.read_text(encoding='utf-8') if ruta.exists() else ''
+    revisar('ERROR' in texto and 'resumen → 401' in texto and 'RED' in texto and 'sin respuesta' in texto
+            and servidor_prueba.CLAVE not in texto and 'clave-que-no-es-1234567' not in texto,
+            'registro.log: anota el 401 y la falta de conexión, con la acción y los ms, y NUNCA la clave')
+    for _ in range(5):
+        v.REGISTRO.anotar('QT', 'el mismo aviso', repetible=False)
+    revisar(ruta.read_text(encoding='utf-8').count('el mismo aviso') == 1, 'un aviso que se repite se anota una vez por minuto')
+    tope = v.Registro.TOPE
+    try:
+        v.Registro.TOPE = 2000
+        for i in range(80):
+            v.REGISTRO.anotar('USO', f'línea {i} ' + 'x' * 40)
+        revisar(ruta.with_name('registro.1.log').exists() and ruta.stat().st_size < 4000
+                and 'línea 79' in v.REGISTRO.ultimas(5)[-1], 'al pasar el tope, el registro rota (registro.1.log) y sigue')
+    finally:
+        v.Registro.TOPE = tope
+
+    # El informe: equipo, configuración sin la clave, el registro y los errores
+    v.REGISTRO.anotar('ERROR', f'por si acaso aparece la clave {servidor_prueba.CLAVE} escrita')
+    config = v.Configuracion()
+    inf = v.informe_soporte(config, url, claves=(servidor_prueba.CLAVE,))
+    revisar(inf.startswith('INFORME PARA SOPORTE') and v.VERSION in inf and '=== REGISTRO' in inf and 'línea 79' in inf
+            and '=== ERRORES INESPERADOS' in inf and '=== FALLOS GRAVES' in inf and servidor_prueba.CLAVE not in inf
+            and '••••••••' in inf and '127.0.0.1' in inf,
+            'el informe: equipo, programa y servidor, el registro y los errores; la clave, tapada aunque se hubiera escrito')
+    d = v.DialogoSoporte(None, inf)
+    d.show()
+    d.btn_copiar.click()
+    revisar(v.QGuiApplication.clipboard().text() == inf and d.cuadro.toPlainText() == inf, '«Copiar informe» lo copia entero')
+    d.close()
+    d.deleteLater()
+    entorno = dict(os.environ, QT_QPA_PLATFORM='offscreen', PYTHONIOENCODING='utf-8')
+    r = subprocess.run([sys.executable, str(AQUI / 'ventas.py'), '--informe'], capture_output=True, text=True,
+                       encoding='utf-8', env=entorno, timeout=60)
+    revisar(r.returncode == 0 and r.stdout.startswith('INFORME PARA SOPORTE') and '=== REGISTRO' in r.stdout,
+            '--informe lo escribe sin abrir la ventana (para cuando la app ni abre)')
+    srv.shutdown()
+
+
 if __name__ == '__main__':
     inicio = time.monotonic()
     v.instalar_errores(con_ventanas=False)   # un error dentro de la ventana queda en v.ERRORES (y la prueba falla)
@@ -4006,7 +4096,7 @@ if __name__ == '__main__':
                    prueba_confirmar_eliminar, prueba_clave_estreno, prueba_actualizaciones, prueba_casos_ventana,
                    prueba_errores_clientes,
                    prueba_fichas, prueba_dos_capturas, prueba_recurso, prueba_visual, prueba_eliminar, prueba_versiones,
-                   prueba_cupones, prueba_crear_licencia, prueba_informe_y_borrar):
+                   prueba_cupones, prueba_crear_licencia, prueba_informe_y_borrar, prueba_conexion_y_registro):
         prueba()
     revisar(not v.ERRORES, f'ningún error inesperado en toda la prueba ({len(v.ERRORES)})')
     print(f'\n{"TODO BIEN" if not FALLAS else f"{len(FALLAS)} FALLAS"} en {time.monotonic() - inicio:.1f} s')

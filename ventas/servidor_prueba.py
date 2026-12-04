@@ -1894,6 +1894,7 @@ def atender_equipo_php(datos, campos):
 
 class Manejador(BaseHTTPRequestHandler):
     server_version = 'PruebaCineCaptions/2.0'
+    protocol_version = 'HTTP/1.1'   # (2.16: como Hostinger, deja la conexión abierta: la app la reutiliza)
 
     def log_message(self, formato, *args):  # el registro propio va en _responder
         pass

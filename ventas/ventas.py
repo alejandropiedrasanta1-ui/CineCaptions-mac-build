@@ -59,6 +59,7 @@ import socket
 import ssl
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import unicodedata
@@ -685,6 +686,61 @@ def carpeta_config():
     return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / APP
 
 
+class Registro:
+    """2.16: registro.log en la carpeta de configuración (Windows: %APPDATA%\\CineCaptions Ventas; Mac: ~/Library/
+    Application Support/CineCaptions Ventas). Una línea por cosa que pasa: el arranque (versión, sistema, Qt), cada
+    petición al servidor (acción, código, milisegundos; NUNCA la clave ni lo que se manda), errores, Llavero,
+    actualizaciones. Pasa de 1 MB → registro.1.log (se guardan 2). Lo junta todo «Informe para soporte» (⚙)."""
+    TOPE = 1_000_000
+
+    def __init__(self):
+        self._candado = threading.Lock()
+        self._repetidos = {}   # texto → (cuándo, cuántas): lo mismo muchas veces seguidas se anota una vez por minuto
+
+    @staticmethod
+    def ruta():
+        return carpeta_config() / 'registro.log'
+
+    def anotar(self, tipo, texto, repetible=True):
+        texto = ' '.join(str(texto).split())[:2000]   # (una sola línea)
+        ahora = time.monotonic()
+        with self._candado:
+            if not repetible:
+                cuando, cuantas = self._repetidos.get(texto, (0.0, 0))
+                if ahora - cuando < 60:
+                    self._repetidos[texto] = (cuando, cuantas + 1)
+                    return
+                if cuantas:
+                    texto += f' (y {cuantas} veces más en el último minuto)'
+                self._repetidos[texto.split(' (y ')[0]] = (ahora, 0)
+                if len(self._repetidos) > 200:
+                    self._repetidos.clear()
+            linea = (f'{dt.datetime.now():%Y-%m-%d %H:%M:%S.%f}'[:-3]
+                     + f' {tipo:<6} [{threading.current_thread().name}] {texto}\n')
+            try:
+                ruta = self.ruta()
+                ruta.parent.mkdir(parents=True, exist_ok=True)
+                if ruta.exists() and ruta.stat().st_size > self.TOPE:
+                    os.replace(ruta, ruta.with_name('registro.1.log'))
+                with open(ruta, 'a', encoding='utf-8') as f:
+                    f.write(linea)
+            except OSError:
+                pass   # (sin poder escribir el registro la app sigue igual)
+
+    def ultimas(self, n=400):
+        """Las últimas n líneas (con las de registro.1.log si hacen falta)."""
+        lineas = []
+        for ruta in (self.ruta().with_name('registro.1.log'), self.ruta()):
+            try:
+                lineas += ruta.read_text(encoding='utf-8', errors='replace').splitlines()
+            except OSError:
+                pass
+        return lineas[-n:]
+
+
+REGISTRO = Registro()
+
+
 # En Mac (y Linux) la clave va en el llavero del sistema (keyring: el Llavero de macOS); config.json solo dice «llavero»
 EN_LLAVERO = 'llavero'
 
@@ -771,13 +827,21 @@ class Configuracion:
         cuenta = self._cuenta_llavero()
         if cuenta:
             llavero = _llavero()
+            if llavero is None:
+                REGISTRO.anotar('CLAVE', 'no está el módulo keyring: no se puede leer el Llavero')
+                return None
             try:
-                return (llavero.get_password(servicio_llavero(), cuenta) or None) if llavero else None
-            except Exception:   # Llavero bloqueado o sin permiso: se vuelve a pedir
+                clave = llavero.get_password(servicio_llavero(), cuenta) or None
+                if clave is None:
+                    REGISTRO.anotar('CLAVE', f'el Llavero no tiene la entrada {cuenta} (se borró o la guardó otra versión)')
+                return clave
+            except Exception as e:   # Llavero bloqueado o sin permiso: se vuelve a pedir
+                REGISTRO.anotar('CLAVE', f'el Llavero no dejó leer la clave: {type(e).__name__}: {e}')
                 return None
         try:
             return descifrar_clave(guardada)
-        except (OSError, ValueError, TypeError):   # cifrada por otro usuario de Windows o dañada: se vuelve a pedir
+        except (OSError, ValueError, TypeError) as e:   # cifrada por otro usuario de Windows o dañada: se vuelve a pedir
+            REGISTRO.anotar('CLAVE', f'no se pudo descifrar la clave guardada ({type(e).__name__}): otra PC u otro usuario')
             return None
 
     def guardar_clave(self, clave):
@@ -795,6 +859,7 @@ class Configuracion:
             try:
                 llavero.set_password(servicio_llavero(), cuenta, clave)
             except Exception as e:
+                REGISTRO.anotar('CLAVE', f'el Llavero no dejó guardar la clave: {type(e).__name__}: {e}')
                 raise OSError(str(e)) from e
             if anterior:
                 try:
@@ -803,6 +868,7 @@ class Configuracion:
                     pass
             self.datos['clave'] = f'{EN_LLAVERO}:{cuenta}'
         self.guardar()
+        REGISTRO.anotar('CLAVE', 'clave nueva guardada' + (' (cifrada con Windows)' if os.name == 'nt' else ' en el Llavero'))
 
 
 def clave_incluida():
@@ -1245,10 +1311,63 @@ class ClienteApi:
 
     def __init__(self, url, clave, tiempo=25, solo_lectura=False):
         self.url, self.clave, self.tiempo, self.solo_lectura = url, clave, tiempo, solo_lectura
-        manejadores = [urllib.request.HTTPSHandler(context=contexto_ssl()), _SinRedirecciones()]
-        if es_local(urllib.parse.urlsplit(url).hostname):
+        self._ssl = contexto_ssl()
+        partes = urllib.parse.urlsplit(url)
+        self._host, self._https = partes.hostname or '', partes.scheme == 'https'
+        self._puerto = partes.port
+        self._ruta = (partes.path or '/') + (f'?{partes.query}' if partes.query else '')
+        manejadores = [urllib.request.HTTPSHandler(context=self._ssl), _SinRedirecciones()]
+        local = es_local(self._host)
+        if local:
             manejadores.append(urllib.request.ProxyHandler({}))   # el servidor de prueba nunca pasa por un proxy
         self._abridor = urllib.request.build_opener(*manejadores)
+        # 2.16: UNA conexión que se reutiliza (keep-alive): sin volver a negociar el TLS en cada petición, cada una tarda
+        # ~300 ms en vez de 600-1300 ms. Con un proxy en el sistema sigue el camino de antes (urllib lo respeta).
+        self._con_proxy = not local and bool(urllib.request.getproxies().get(partes.scheme))
+        self._con = None
+        self._usada = 0.0
+        self._candado = threading.Lock()
+
+    def _cerrar(self):
+        if self._con is not None:
+            try:
+                self._con.close()
+            except Exception:
+                pass
+            self._con = None
+
+    def _post_directo(self, cuerpo, cabeceras, cambia):
+        """POST por la conexión que se reutiliza. Si estaba abierta y el servidor ya la había cerrado (se cierran solas
+        tras un rato quietas), se reintenta UNA vez con una nueva, y solo con acciones que no cambian nada (las que
+        cambian, si la conexión lleva más de 2 s quieta, salen por una nueva: así nunca se mandan dos veces)."""
+        with self._candado:
+            for intento in (0, 1):
+                if self._con is not None and cambia and time.monotonic() - self._usada > 2:
+                    self._cerrar()
+                reusada = self._con is not None
+                if self._con is None:
+                    if self._https:
+                        self._con = http.client.HTTPSConnection(self._host, self._puerto, timeout=self.tiempo,
+                                                                context=self._ssl)
+                    else:
+                        self._con = http.client.HTTPConnection(self._host, self._puerto, timeout=self.tiempo)
+                try:
+                    self._con.request('POST', self._ruta, body=cuerpo, headers=cabeceras)
+                    r = self._con.getresponse()
+                    crudo = r.read()
+                    self._usada = time.monotonic()
+                    if r.will_close:
+                        self._cerrar()
+                    return r.status, crudo, r.headers
+                except (http.client.RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+                        http.client.CannotSendRequest, http.client.ResponseNotReady):
+                    self._cerrar()
+                    if reusada and intento == 0 and not cambia:
+                        continue
+                    raise
+                except BaseException:
+                    self._cerrar()
+                    raise
 
     def llamar(self, accion, **datos):
         if self.solo_lectura and accion in ACCIONES_QUE_CAMBIAN:
@@ -1256,33 +1375,56 @@ class ClienteApi:
         if self.solo_lectura:
             datos.pop('refrescar', None)   # ni siquiera vuelve a pedir el version.json (eso reescribe lo guardado)
         cuerpo = json.dumps({'accion': accion, **datos}).encode('utf-8')
-        pedido = urllib.request.Request(self.url, data=cuerpo, method='POST', headers={
+        cabeceras_pedido = {
             'X-Admin-Clave': self.clave, 'Content-Type': 'application/json', 'Accept': 'application/json',
-            'User-Agent': f'CineCaptionsVentas/{VERSION} ({"Windows" if os.name == "nt" else "Mac"})'})
+            'User-Agent': f'CineCaptionsVentas/{VERSION} ({"Windows" if os.name == "nt" else "Mac"})'}
+        inicio = time.monotonic()
         try:
-            with self._abridor.open(pedido, timeout=self.tiempo) as r:
-                codigo, crudo, cabeceras = r.status, r.read(), r.headers
-        except urllib.error.HTTPError as e:
-            codigo, cabeceras = e.code, e.headers
-            try:
-                crudo = e.read()
-            except (OSError, http.client.HTTPException):
-                crudo = b''
-        except urllib.error.URLError as e:
-            raise ApiError(_mensaje_red(e.reason), 0, str(e.reason)) from None
-        except (OSError, http.client.HTTPException) as e:   # timeout, conexión cortada, SSL...
-            raise ApiError(_mensaje_red(e), 0, str(e)) from None
+            codigo, crudo, cabeceras = self._enviar(accion, cuerpo, cabeceras_pedido)
+        except ApiError as e:
+            REGISTRO.anotar('RED', f'{self._host} {accion} sin respuesta en {(time.monotonic() - inicio) * 1000:.0f} ms: '
+                                   f'{e.detalle or e.mensaje}')
+            raise
+        ms = (time.monotonic() - inicio) * 1000
         try:
             respuesta = json.loads(crudo.decode('utf-8-sig')) if crudo else None
         except (UnicodeDecodeError, ValueError):
             respuesta = None
         error = respuesta.get('error') if isinstance(respuesta, dict) else None
         servidor = str(error) if error else None
+        bien = codigo == 200 and isinstance(respuesta, dict) and respuesta.get('ok') is True
+        if not bien or ms > 3000:   # (lo que anda bien y rápido no llena el registro: solo errores y lentitudes)
+            REGISTRO.anotar('API' if bien else 'ERROR', f'{self._host} {accion} → {codigo} en {ms:.0f} ms'
+                            + (' (LENTO)' if ms > 3000 else '')
+                            + ('' if bien else f': {servidor or ("respuesta que no es JSON" if respuesta is None else "sin ok")}'))
         if codigo != 200 or not isinstance(respuesta, dict):
             raise _error_http(codigo, servidor, cabeceras)
         if respuesta.get('ok') is not True:
             raise ApiError(str(servidor or 'El servidor no pudo completar la acción.'), 200)
         return respuesta
+
+    def _enviar(self, accion, cuerpo, cabeceras):
+        """(código, bytes, cabeceras) del POST, o ApiError si no hubo respuesta. Directo por la conexión que se reutiliza;
+        con proxy, por urllib como antes."""
+        if not self._con_proxy:
+            try:
+                return self._post_directo(cuerpo, cabeceras, accion in ACCIONES_QUE_CAMBIAN)
+            except (OSError, http.client.HTTPException) as e:   # timeout, conexión cortada, SSL, DNS...
+                raise ApiError(_mensaje_red(e), 0, f'{type(e).__name__}: {e}') from None
+        pedido = urllib.request.Request(self.url, data=cuerpo, method='POST', headers=cabeceras)
+        try:
+            with self._abridor.open(pedido, timeout=self.tiempo) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            try:
+                crudo = e.read()
+            except (OSError, http.client.HTTPException):
+                crudo = b''
+            return e.code, crudo, e.headers
+        except urllib.error.URLError as e:
+            raise ApiError(_mensaje_red(e.reason), 0, str(e.reason)) from None
+        except (OSError, http.client.HTTPException) as e:
+            raise ApiError(_mensaje_red(e), 0, str(e)) from None
 
     def resumen(self):
         return normalizar_resumen(self.llamar('resumen'))
@@ -10838,6 +10980,8 @@ class VentanaPrincipal(QMainWindow):
             a.triggered.connect(lambda _c=False, p=clave_p: self.cambiar_producto(p))
         # (2.3: sin «Cambiar dirección de la API…»: solo servía para probar con otro servidor; para eso está --api)
         menu.addSeparator()
+        a = menu.addAction(icono('recibo'), 'Informe para soporte…')
+        a.triggered.connect(self.abrir_informe_soporte)
         a = menu.addAction(icono('info'), f'Acerca de {APP}')
         a.triggered.connect(self._acerca)
         a = menu.addAction('Salir')
@@ -11199,6 +11343,7 @@ class VentanaPrincipal(QMainWindow):
         cliente, propia = self._cliente_app(), app_en_uso()
 
         def trabajo():
+            REGISTRO.anotar('ACTUAL', f"bajando la {app['version']} ({plataforma}, {archivo.get('tamano') or '?'} bytes)")
             try:
                 cliente.app_descargar(plataforma, destino, archivo['sha256'],
                                       lambda h, t: d.avance(h, t, 'Bajando la versión nueva…'))
@@ -11207,8 +11352,11 @@ class VentanaPrincipal(QMainWindow):
                         raise ApiError('Esta copia no está instalada como app: instálala con el .dmg.', 0)
                     aplicar_dmg(destino, propia, lambda h, t: d.avance(h, t, 'Instalando…'))
                 d.avance(0, 0, 'Listo: se vuelve a abrir sola…')
+                REGISTRO.anotar('ACTUAL', f"la {app['version']} quedó lista ({'instalador' if plataforma == 'windows' else 'copiada del .dmg'})")
                 self._nueva_lista.emit(str(destino), '')
             except Exception as e:   # (cualquier cosa: se dice en la ventanita y la app sigue como estaba)
+                REGISTRO.anotar('ERROR', f"la actualización a la {app['version']} falló: {type(e).__name__}: "
+                                         f"{getattr(e, 'detalle', '') or mensaje_de(e)}")
                 self._nueva_lista.emit('', mensaje_de(e))
 
         threading.Thread(target=trabajo, name='actualizar-app', daemon=True).start()
@@ -11229,9 +11377,11 @@ class VentanaPrincipal(QMainWindow):
             else:
                 subprocess.Popen(orden, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError as e:
+            REGISTRO.anotar('ERROR', f'no se pudo lanzar la instalación de la versión nueva: {type(e).__name__}: {e}')
             if d is not None:
                 d.fallo(f'No se pudo abrir el instalador: {e}')
             return
+        REGISTRO.anotar('ACTUAL', 'instalando la versión nueva: la app se cierra y se vuelve a abrir sola')
         if d is not None:
             d.cerrable = True
             d.close()
@@ -13107,6 +13257,7 @@ class VentanaPrincipal(QMainWindow):
             self.usar_clave(self.cliente.clave)
             self.actualizar_todo()
         self._poner_estado()
+        REGISTRO.anotar('USO', f'cambió al programa {self.config.producto}')
         self._avisar(f'Ahora ves {PRODUCTOS[self.config.producto][0]}.')
 
     def _poner_titulo(self):
@@ -13130,6 +13281,14 @@ class VentanaPrincipal(QMainWindow):
             self.btn_producto.setProperty('otro', producto != 'cinecaptions')   # (en otro programa, resaltado)
             self.btn_producto.style().unpolish(self.btn_producto)
             self.btn_producto.style().polish(self.btn_producto)
+
+    def abrir_informe_soporte(self):
+        """2.16: ⚙ › «Informe para soporte…»: el registro y los datos del equipo, listos para copiar y mandar."""
+        claves = (self.cliente.clave,) if self.cliente else ()
+        d = DialogoSoporte(self, informe_soporte(self.config, self.api_url, claves))
+        self._dialogo_informe = d
+        d.exec()
+        self._dialogo_informe = None
 
     def _menu_producto(self):
         """El menú del botón del programa (junto al título): los 4 programas, el que se ve marcado."""
@@ -13889,11 +14048,157 @@ def instalar_errores(con_ventanas=True):
                 archivo.write(f'--- {dt.datetime.now():%Y-%m-%d %H:%M:%S} {APP} {VERSION}\n{texto}\n')
         except OSError:
             pass
+        ultima = traceback.extract_tb(rastro)[-1] if rastro else None
+        REGISTRO.anotar('FALLO', f'{tipo.__name__}: {valor}'
+                        + (f' (en {Path(ultima.filename).name}:{ultima.lineno} {ultima.name})' if ultima else '')
+                        + ' · el detalle completo está en errores.log')
         if sys.stderr:
             print(texto, file=sys.stderr, flush=True)
-        if con_ventanas and QApplication.instance():
+        if con_ventanas and QApplication.instance() and threading.current_thread() is threading.main_thread():
             avisar(valor)
     sys.excepthook = gancho
+    # 2.16: también los de los hilos (la descarga de la actualización, la instalación): antes se perdían en silencio
+    threading.excepthook = lambda a: gancho(a.exc_type, a.exc_value, a.exc_traceback) if a.exc_type is not SystemExit else None
+    # y si la app se cae de golpe (algo de Qt o de macOS por debajo de Python), el rastro queda en fallos_graves.log
+    global _ARCHIVO_FALLOS
+    try:
+        import faulthandler
+        carpeta_config().mkdir(parents=True, exist_ok=True)
+        if _ARCHIVO_FALLOS is None:
+            _ARCHIVO_FALLOS = open(carpeta_config() / 'fallos_graves.log', 'a', encoding='utf-8')
+            _ARCHIVO_FALLOS.write(f'--- {dt.datetime.now():%Y-%m-%d %H:%M:%S} abre {APP} {VERSION}\n')
+            _ARCHIVO_FALLOS.flush()
+        faulthandler.enable(file=_ARCHIVO_FALLOS, all_threads=True)
+    except (OSError, RuntimeError, ValueError):
+        pass
+
+
+_ARCHIVO_FALLOS = None
+
+
+def _cola_de(ruta, lineas):
+    try:
+        return ruta.read_text(encoding='utf-8', errors='replace').splitlines()[-lineas:]
+    except OSError:
+        return []
+
+
+def informe_soporte(config, api=None, claves=()):
+    """2.16: «Informe para soporte» (⚙, o --informe): todo lo que hace falta para entender un problema en un solo texto
+    para copiar y mandar: el equipo, la configuración (sin la clave), el registro, los errores y los fallos graves.
+    Nunca lleva la clave: si por algo apareciera escrita en un registro, sale tapada."""
+    carpeta = carpeta_config()
+    guardada = config.datos.get('clave')
+    if clave_incluida() and not config.datos.get('clave_propia'):
+        donde_clave = 'la que trae la app de Mac'
+    elif not guardada:
+        donde_clave = 'no hay clave guardada'
+    elif isinstance(guardada, str) and guardada.startswith(EN_LLAVERO):
+        donde_clave = 'en el Llavero'
+    else:
+        donde_clave = 'cifrada con Windows'
+    partes = [
+        f'INFORME PARA SOPORTE · {dt.datetime.now():%Y-%m-%d %H:%M:%S}',
+        datos_del_equipo(),
+        f'Programa que se ve: {PRODUCTOS[config.producto][0]} · servidor '
+        f'{urllib.parse.urlsplit(api or config.api).hostname} · clave: {donde_clave}',
+        f'Carpeta de la app: {carpeta_programa()}',
+        f'Carpeta de configuración: {carpeta}',
+        f'Página guardada: {config.datos.get("pagina") or "—"}',
+        '', '=== REGISTRO (lo último) ===', *REGISTRO.ultimas(400),
+        '', '=== ERRORES INESPERADOS (errores.log, lo último) ===', *(_cola_de(carpeta / 'errores.log', 150) or ['(ninguno)']),
+        '', '=== FALLOS GRAVES (fallos_graves.log, lo último) ===',
+        *([l for l in _cola_de(carpeta / 'fallos_graves.log', 120) if not l.startswith('--- ')] or ['(ninguno)']),
+    ]
+    texto = '\n'.join(partes) + '\n'
+    for clave in claves:
+        if clave and len(clave) >= 8:
+            texto = texto.replace(clave, '••••••••')
+    return texto
+
+
+class DialogoSoporte(QDialog):
+    """2.16: «Informe para soporte»: el informe en un cuadro, con «Copiar» y «Guardar…»."""
+
+    def __init__(self, parent, texto):
+        super().__init__(parent)
+        self.setWindowTitle('Informe para soporte')
+        self.setModal(True)
+        self.texto = texto
+        lay = QVBoxLayout(self)
+        margenes_dialogo(lay)
+        cabeza_dialogo(lay, 'recibo', 'Informe para soporte')
+        explica = etiqueta('Si algo falla, copia este informe y mándalo: dice qué pasó, cuándo y en qué equipo. '
+                           'No lleva tu clave ni datos de tus clientes.', 'suave')
+        explica.setWordWrap(True)
+        lay.addWidget(explica)
+        self.cuadro = QPlainTextEdit(texto)
+        self.cuadro.setReadOnly(True)
+        self.cuadro.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.cuadro.setFont(fuente(11, mono=True))
+        self.cuadro.setMinimumSize(720, 380)
+        lay.addWidget(self.cuadro, 1)
+        self.btn_guardar = boton('Guardar…', 'exportar')
+        self.btn_guardar.clicked.connect(self._guardar)
+        self.btn_copiar = boton('Copiar informe', 'copiar', tipo='primario')
+        self.btn_copiar.setDefault(True)
+        self.btn_copiar.clicked.connect(self._copiar)
+        cerrar = boton('Cerrar')
+        cerrar.clicked.connect(self.accept)
+        lay.addLayout(fila_botones(cerrar, self.btn_guardar, self.btn_copiar))
+        QTimer.singleShot(0, lambda: self.cuadro.verticalScrollBar().setValue(self.cuadro.verticalScrollBar().maximum()))
+
+    def _copiar(self):
+        QGuiApplication.clipboard().setText(self.texto)
+        self.btn_copiar.setText('Copiado')
+        QTimer.singleShot(1500, lambda: self.btn_copiar.setText('Copiar informe'))
+
+    def _guardar(self):
+        nombre = f'Informe {APP} {dt.datetime.now():%Y-%m-%d %H-%M}.txt'
+        carpeta = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation) or str(Path.home())
+        ruta, _f = QFileDialog.getSaveFileName(self, 'Guardar informe', str(Path(carpeta) / nombre), 'Texto (*.txt)')
+        if ruta:
+            try:
+                Path(ruta).write_text(self.texto, encoding='utf-8')
+                self.btn_guardar.setText('Guardado')
+            except OSError as e:
+                mensaje(self, 'No se pudo guardar', str(e))
+
+
+def anotar_mensajes_qt():
+    """2.16: los avisos de Qt (fuentes, pantallas, plugins que no cargan: lo que en una Mac distinta explica una ventana
+    rara) van al registro; los que se repiten, una vez por minuto. Lo que no importa (propagateSizeHints del modo
+    offscreen de las capturas) ni se anota."""
+    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+    ignorar = ('propagateSizeHints', 'QFont::setPointSize', 'This plugin does not support')
+    tipos = {QtMsgType.QtWarningMsg: 'QT', QtMsgType.QtCriticalMsg: 'QT-ERR', QtMsgType.QtFatalMsg: 'QT-ERR'}
+
+    def manejador(tipo, _contexto, texto):
+        if tipo in tipos and not any(x in texto for x in ignorar):
+            REGISTRO.anotar(tipos[tipo], texto, repetible=False)
+    qInstallMessageHandler(manejador)
+
+
+def datos_del_equipo():
+    """Una línea con lo que hace falta saber del equipo para entender un problema (sin nada privado)."""
+    import platform
+    try:
+        from PySide6 import __version__ as pyside
+    except ImportError:
+        pyside = '?'
+    if sys.platform == 'darwin':
+        sistema = f'macOS {platform.mac_ver()[0] or "?"}'
+    elif os.name == 'nt':
+        sistema = f'Windows {platform.version()}'
+    else:
+        sistema = platform.platform()
+    pantalla = ''
+    app = QApplication.instance()
+    if app is not None and QGuiApplication.primaryScreen() is not None:
+        s = QGuiApplication.primaryScreen()
+        pantalla = f' · pantalla {s.size().width()}×{s.size().height()} a {s.devicePixelRatio():g}x'
+    return (f'{APP} {VERSION} · {sistema} ({platform.machine()}) · Python {platform.python_version()} · PySide6 {pyside}'
+            f' · {"instalada" if getattr(sys, "frozen", False) else "desde el código"}{pantalla}')
 
 
 def preparar_consola():
@@ -14096,6 +14401,8 @@ def aplicar_dmg(dmg, app_destino, avance=None):
                            timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if r.returncode == 0:
             break
+        REGISTRO.anotar('ACTUAL', f'hdiutil no abrió el .dmg (intento {intento + 1} de 4, código {r.returncode}): '
+                                  + (r.stderr or b'').decode('utf-8', 'replace').strip()[:300])
         if intento == 3:
             detalle = (r.stderr or b'').decode('utf-8', 'replace').strip()
             raise ApiError('macOS no pudo abrir el .dmg de la versión nueva'
@@ -14235,6 +14542,8 @@ def main(argv=None):
                         help='con --captura: el ancho de la ventana (1100 como mínimo; si no se dice, 1440)')
     parser.add_argument('--comprobar-https', nargs='?', const=SITIO, metavar='URL',
                         help='prueba la conexión segura con la web (sin clave) y sale')
+    parser.add_argument('--informe', action='store_true',
+                        help='escribe el informe para soporte (registro y datos del equipo, sin la clave) y sale')
     parser.add_argument('--comprobar-clave-incluida', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--expulsar', metavar='VOLUMEN', help=argparse.SUPPRESS)   # (Mac: lo pasa la app del .dmg a su copia)
     parser.add_argument('--avisar-lista', metavar='ARCHIVO', help=argparse.SUPPRESS)   # (y este: cuando su ventana ya se ve)
@@ -14245,6 +14554,16 @@ def main(argv=None):
         return comprobar_https(args.comprobar_https)
     if args.comprobar_clave_incluida:
         return comprobar_clave_incluida()
+    if args.informe:   # (2.16: si la ventana ni abre: en Mac, Terminal → la app con --informe; sin tocar el Llavero)
+        preparar_consola()
+        config = Configuracion()
+        texto = informe_soporte(config, claves=(clave_incluida(),))
+        try:
+            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        except (AttributeError, ValueError):
+            pass
+        print(texto, flush=True)
+        return 0
     if sys.platform == 'darwin' and not (args.importar_clave or args.captura):
         volumen = volumen_del_dmg()
         if volumen is not None:   # doble clic en la app del .dmg: se instala, abre la copia y se cierra
@@ -14274,8 +14593,13 @@ def main(argv=None):
             return 2
     captura = bool(args.captura)
     instalar_errores(con_ventanas=not captura)
+    arranque = time.monotonic()
     app = QApplication.instance() or crear_app(argv[:1] + resto)   # (ya existe si falló instalar desde el .dmg)
+    anotar_mensajes_qt()
     config = Configuracion()
+    if not captura:
+        REGISTRO.anotar('INICIO', f'{datos_del_equipo()} · programa {config.producto} · '
+                                  f'{urllib.parse.urlsplit(api or config.api).hostname} · carpeta {carpeta_programa()}')
     # --captura es SOLO LECTURA: el cliente de la API ni siquiera deja salir una acción que cambie algo o mande correos
     ventana = VentanaPrincipal(config, api or config.api, captura=captura, solo_lectura=captura)
     clave = config.leer_clave()
@@ -14302,7 +14626,13 @@ def main(argv=None):
         else:
             aviso = aviso_sin_clave(config)
             QTimer.singleShot(200, lambda: ventana.pedir_clave_inicial(aviso))
+    if not captura:
+        QTimer.singleShot(0, lambda: REGISTRO.anotar(
+            'INICIO', f'ventana lista en {(time.monotonic() - arranque) * 1000:.0f} ms'
+                      + ('' if clave else ' · sin clave guardada (la pide)')))
     codigo = app.exec()
+    if not captura:
+        REGISTRO.anotar('FIN', f'se cerró (código {codigo})')
     if not ventana.trabajos.cerrar(2500):   # una llamada colgada no deja el programa abierto en segundo plano
         sys.stdout and sys.stdout.flush()
         os._exit(codigo)
