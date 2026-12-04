@@ -2965,10 +2965,12 @@ def prueba_isla():
     revisar(w.api_url == v.PRODUCTOS['trailer'][1] and 'Tráiler automático' in w.windowTitle()
             and w.config.producto == 'trailer', 'Producto › Tráiler automático: su admin.php y el título')
     # 2.16: el título de la página dice qué programa se ve, y los avisos de «vacío» nombran ese programa
-    revisar('Tráiler automático' in w.lbl_titulo.text() and 'Tráiler automático' in v.nombre_producto_actual()
-            and 'Producto' in w.lbl_titulo.toolTip(), f'en Tráiler, el título de la página lo dice ({w.lbl_titulo.text()})')
+    revisar('<' not in w.lbl_titulo.text() and w.btn_producto.isVisible() and 'Tráiler automático' in w.btn_producto.text()
+            and w.btn_producto.property('otro') is True and 'Tráiler automático' in v.nombre_producto_actual(),
+            f'en Tráiler, junto al título, el botón del programa lo dice y resalta ({w.lbl_titulo.text()} · {w.btn_producto.text()})')
     w.cambiar_producto('cinecaptions')
-    revisar(w.config.producto == 'cinecaptions' and w.windowTitle() == v.APP and 'Tráiler' not in w.lbl_titulo.text()
+    revisar(w.config.producto == 'cinecaptions' and w.windowTitle() == v.APP and 'CineCaptions' in w.btn_producto.text()
+            and w.btn_producto.property('otro') is False and '<' not in w.lbl_titulo.text()
             and v.nombre_producto_actual() == 'CineCaptions', 'volver a CineCaptions deja el título de siempre')
     w.api_url = api_antes
     if w.cliente:

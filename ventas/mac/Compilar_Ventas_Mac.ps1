@@ -18,7 +18,7 @@ if (-not (Test-Path (Join-Path $raiz '.github\workflows'))) { $raiz = Split-Path
 if (-not (Test-Path (Join-Path $raiz '.github\workflows'))) { $raiz = 'E:\RECURSOS PREMIUN\CINECAPTIONS' }
 $instalador = Join-Path (Split-Path -Parent (Split-Path -Parent $programa)) 'INSTALADOR\Mac'   # WEB CINEMA PRODUCTIONS\INSTALADOR\Mac (solo los .dmg)
 New-Item -ItemType Directory -Force $instalador | Out-Null
-$repo = 'AlejandroPiedrasanta/CineCaptions-mac-build'
+$repo = 'alejandropiedrasanta1-ui/CineCaptions-mac-build'   # (2026-12-04: la cuenta vieja AlejandroPiedrasanta redirige aquí)
 $espejo = Join-Path $env:USERPROFILE 'CineCaptions-mac-espejo'
 $flujo = 'ventas_mac.yml'
 function Paso($t) { Write-Host "`n==> $t" -ForegroundColor Cyan }

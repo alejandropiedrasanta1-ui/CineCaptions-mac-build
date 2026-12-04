@@ -2078,6 +2078,11 @@ QFrame#seccion { background: transparent; border: 0; border-top: 1px solid @BORD
 QFrame#seccion QLabel, QFrame#equipo QLabel, QFrame#recurrente QLabel { background: transparent; }
 QLabel#seccionTitulo { color: @TEXTO_TENUE; font-size: 11px; font-weight: 600; }
 QLabel#nombreCliente { font-size: 18px; font-weight: 600; }
+QPushButton#botonProducto { background: @SUPERFICIE_2; border: 1px solid @BORDE; border-radius: 13px; padding: 3px 12px;
+                            min-height: 20px; color: @TEXTO_SUAVE; font-size: 12px; font-weight: 600; }
+QPushButton#botonProducto:hover { border-color: @VIOLETA; color: @TEXTO; }
+QPushButton#botonProducto[otro="true"] { background: rgba(124, 77, 255, 40); border-color: rgba(124, 77, 255, 150);
+                                         color: #d9ccff; }
 QLabel#claveTexto { font-family: "Cascadia Mono", "Consolas"; font-size: 14px; font-weight: 600; color: @TEXTO;
                     background: @FONDO; border: 1px solid @BORDE; border-radius: @RADIO_CONTROL; padding: 7px 10px; }
 QFrame#equipo { background: @SUPERFICIE_2; border: 1px solid @BORDE; border-radius: @RADIO_CAJA; }
@@ -10220,7 +10225,20 @@ class VentanaPrincipal(QMainWindow):
                 sp.addWidget(b)
         sp.addStretch(1)
         self.sub_pestanas.hide()
-        col.addWidget(self.lbl_titulo)
+        # 2.16: junto al título, el programa que se ve, como botón: un clic y se cambia (el dueño quedó en CineSlide sin
+        # darse cuenta y creyó que sus clientes y ventas no cargaban)
+        fila_titulo = QHBoxLayout()
+        fila_titulo.setSpacing(12)
+        fila_titulo.addWidget(self.lbl_titulo)
+        self.btn_producto = QPushButton()
+        self.btn_producto.setObjectName('botonProducto')
+        self.btn_producto.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_producto.setToolTip('El programa que estás viendo: cada uno tiene sus propias ventas y clientes. '
+                                     'Clic para cambiar.')
+        self.btn_producto.clicked.connect(self._menu_producto)
+        fila_titulo.addWidget(self.btn_producto, 0, Qt.AlignmentFlag.AlignVCenter)
+        fila_titulo.addStretch(1)
+        col.addLayout(fila_titulo)
         col.addWidget(self.lbl_sub)
         col.addWidget(self.sub_pestanas)
         enc.addLayout(col, 1)
@@ -13105,14 +13123,23 @@ class VentanaPrincipal(QMainWindow):
     def _poner_titulo_pagina(self, padre):
         """El título de la página y, si no es CineCaptions, el programa que se ve («Clientes · CineSlide»). 2.16: el dueño
         creó una licencia de CineSlide, la app pasó a CineSlide y creyó que sus clientes ya no cargaban."""
-        texto = TITULOS.get(padre) or next(t for clave, _i, t in PAGINAS if clave == padre)
+        self.lbl_titulo.setText(TITULOS.get(padre) or next(t for clave, _i, t in PAGINAS if clave == padre))
         producto = self.config.producto
-        if producto != 'cinecaptions':
-            texto = (f'{html.escape(texto)} <span style="color:{VIOLETA_CLARO}; font-weight:500">· '
-                     f'{html.escape(PRODUCTOS[producto][0])}</span>')
-        self.lbl_titulo.setText(texto)
-        self.lbl_titulo.setToolTip('' if producto == 'cinecaptions' else
-                                   f'Estás viendo {PRODUCTOS[producto][0]}. Cambia de programa en Configuración › Producto.')
+        if hasattr(self, 'btn_producto'):
+            self.btn_producto.setText(f'{PRODUCTOS[producto][0]}  ▾')
+            self.btn_producto.setProperty('otro', producto != 'cinecaptions')   # (en otro programa, resaltado)
+            self.btn_producto.style().unpolish(self.btn_producto)
+            self.btn_producto.style().polish(self.btn_producto)
+
+    def _menu_producto(self):
+        """El menú del botón del programa (junto al título): los 4 programas, el que se ve marcado."""
+        menu = QMenu(self)
+        for clave_p, (nombre_p, _api) in PRODUCTOS.items():
+            a = menu.addAction(nombre_p)
+            a.setCheckable(True)
+            a.setChecked(self.config.producto == clave_p)
+            a.triggered.connect(lambda _c=False, p=clave_p: self.cambiar_producto(p))
+        menu.exec(self.btn_producto.mapToGlobal(QPoint(0, self.btn_producto.height() + 4)))
 
     def _subtitulo(self, pagina):
         """El subtítulo de la página con el nombre del producto que se ve (y el prefijo de sus claves, si se sabe)."""
