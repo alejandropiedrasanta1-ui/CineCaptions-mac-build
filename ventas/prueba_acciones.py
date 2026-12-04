@@ -3955,6 +3955,34 @@ def prueba_actualizaciones():
         w.close()
         srv.shutdown()
 
+    # 2.16: si hdiutil falla al abrir el .dmg (pasó una vez en la Mac de GitHub) lo reintenta; si sigue, un error claro
+    import subprocess as _sp
+    run_real, copiar_real, dormir_real = _sp.run, v.copiar_app, v.time.sleep
+    llamadas_h = []
+
+    def run_falso(args, **_k):
+        llamadas_h.append(args[1])
+        codigo = 1 if args[1] == 'attach' and llamadas_h.count('attach') <= fallos_h[0] else 0
+        return type('R', (), {'returncode': codigo, 'stderr': b'hdiutil: attach failed - Resource temporarily unavailable'})()
+    try:
+        _sp.run, v.copiar_app, v.time.sleep = run_falso, (lambda *a, **k: 'copiada'), (lambda s: None)
+        fallos_h = [2]
+        r = v.aplicar_dmg(TEMPORAL / 'x.dmg', TEMPORAL / 'destino.app')
+        revisar(r == 'copiada' and llamadas_h.count('attach') == 3 and llamadas_h[-1] == 'detach',
+                f'Mac: si hdiutil falla al abrir el .dmg, lo reintenta y sigue ({llamadas_h})')
+        llamadas_h.clear()
+        fallos_h = [9]
+        try:
+            v.aplicar_dmg(TEMPORAL / 'x.dmg', TEMPORAL / 'destino.app')
+            e = None
+        except v.ApiError as x:
+            e = x
+        revisar(e is not None and 'no pudo abrir el .dmg' in str(e) and 'temporarily' in str(e)
+                and llamadas_h.count('attach') == 4 and 'detach' not in llamadas_h,
+                'Mac: si nunca abre, a los 4 intentos un error claro (y no intenta cerrar lo que no se abrió)')
+    finally:
+        _sp.run, v.copiar_app, v.time.sleep = run_real, copiar_real, dormir_real
+
     if sys.platform == 'darwin':   # aplicar_dmg con un .dmg de verdad
         carpeta = TEMPORAL / 'dmg_src'
         (carpeta / f'{v.APP}.app' / 'Contents' / 'MacOS').mkdir(parents=True)

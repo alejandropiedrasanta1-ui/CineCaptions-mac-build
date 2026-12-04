@@ -14089,8 +14089,18 @@ def aplicar_dmg(dmg, app_destino, avance=None):
     import tempfile
     monte = tempfile.mkdtemp(prefix='ccventas-')
     # (-noverify: la huella SHA-256 ya se comprobó al bajarlo; así no espera a que macOS revise el .dmg entero)
-    subprocess.run(['hdiutil', 'attach', '-nobrowse', '-readonly', '-noverify', '-mountpoint', monte, str(dmg)],
-                   check=True, timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    # 2.16: hasta 4 intentos: hdiutil a veces falla una vez («Resource temporarily unavailable», un .dmg recién escrito
+    # que macOS todavía revisa); pasó en la Mac de GitHub y le puede pasar a un cliente al actualizar
+    for intento in range(4):
+        r = subprocess.run(['hdiutil', 'attach', '-nobrowse', '-readonly', '-noverify', '-mountpoint', monte, str(dmg)],
+                           timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if r.returncode == 0:
+            break
+        if intento == 3:
+            detalle = (r.stderr or b'').decode('utf-8', 'replace').strip()
+            raise ApiError('macOS no pudo abrir el .dmg de la versión nueva'
+                           + (f' ({detalle[:200]})' if detalle else '') + '. Vuelve a intentarlo en un momento.', 0)
+        time.sleep(1.5 * (intento + 1))
     try:
         return copiar_app(Path(monte) / f'{APP}.app', app_destino, avance)
     finally:
