@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Propuesta 1 · Bandeja de tareas</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .hoy { width: 940px; margin: 54px auto 0; }
+  .cabeza { display: flex; align-items: flex-end; gap: 24px; }
+  .cabeza h1 { font-size: 42px; font-weight: 800; }
+  .cabeza p { margin-top: 10px; font-size: 18px; color: var(--suave); }
+  .cabeza .btn { margin-left: auto; }
+  .lista { margin-top: 34px; }
+  .tarea { position: relative; display: flex; align-items: center; gap: 18px; padding: 22px 24px; }
+  .tarea h3 { font-size: 20px; font-weight: 700; }
+  .tarea p { margin-top: 4px; font-size: 16px; color: var(--suave); }
+  .tarea .btn { margin-left: auto; }
+  .hecho { position: absolute; inset: -1px; display: flex; align-items: center; gap: 14px; padding: 0 26px; font-size: 19px; font-weight: 700; color: var(--exito); background: #132219; border: 1px solid #2c5a41; border-radius: 12px; }
+  .hecho svg.i { width: 26px; height: 26px; stroke-width: 2.6; }
+  .vacio { display: flex; align-items: center; gap: 22px; margin-top: 10px; padding: 30px 32px; }
+  .vacio .icono { width: 64px; height: 64px; border-radius: 50%; }
+  .vacio .icono svg.i { width: 32px; height: 32px; stroke-width: 2.6; }
+  .vacio h2 { font-size: 26px; }
+  .vacio p { margin-top: 6px; font-size: 17px; color: var(--suave); }
+  .cajon h2 { margin-top: 18px; font-size: 28px; }
+  .cajon .intro { margin-top: 10px; font-size: 17px; color: var(--suave); }
+  .datos { display: grid; gap: 16px; margin-top: 26px; }
+  .datos div { display: grid; gap: 3px; }
+  .datos dt { font-size: 14px; font-weight: 600; color: var(--tenue); }
+  .datos dd { font-size: 18px; }
+  .tecnico { margin-top: 26px; padding: 14px 16px; font: 14px/1.5 'Cascadia Mono', Consolas, monospace; color: var(--tenue); background: var(--fondo); border: 1px solid var(--borde); border-radius: 10px; }
+  .cajon .acciones { display: flex; gap: 12px; margin-top: 30px; }
+  .cajon .acciones .prim { flex: 1; }
+</style>
+</head>
+<body>
+<div class="ventana">
+  <div class="barra"><span class="logo"></span>CineCaptions Ventas<span class="ejemplo">Datos de ejemplo</span></div>
+  <div class="contenido">
+    <div class="hoy">
+      <div class="cabeza" id="cabeza">
+        <div>
+          <h1 id="titulo"></h1>
+          <p>Jueves 4 de diciembre · ayer vendiste $87 en 3 licencias</p>
+        </div>
+        <span class="btn fantasma"><i data-i="lista"></i>Ver todo</span>
+      </div>
+      <div class="lista">
+        <div class="ranura" id="r1"><div class="tarea tarjeta" id="t1">
+          <span class="icono av"><i data-i="campana"></i></span>
+          <div><h3>6 clientes tienen una versión vieja</h3><p>Usan la 5.52 y ya salió la 5.54. Mándales un aviso para que actualicen.</p></div>
+          <span class="btn prim"><i data-i="enviar"></i><span id="t1-txt">Avisar a los 6</span></span>
+          <div class="hecho" id="t1-hecho"><i data-i="check"></i>Aviso enviado a los 6 clientes</div>
+        </div></div>
+        <div class="ranura" id="r2"><div class="tarea tarjeta" id="t2">
+          <span class="icono pe"><i data-i="alerta"></i></span>
+          <div><h3>La app se cerró 3 veces al exportar en Mac</h3><p>Pasó en 2 equipos desde ayer, con la versión 5.54.</p></div>
+          <span class="btn">Ver qué pasó<i data-i="flecha"></i></span>
+          <div class="hecho" id="t2-hecho"><i data-i="check"></i>Marcado como resuelto</div>
+        </div></div>
+        <div class="ranura" id="r3"><div class="tarea tarjeta" id="t3">
+          <span class="icono ok"><i data-i="dinero"></i></span>
+          <div><h3>Llegaron 3 ventas nuevas: $87</h3><p>Las licencias ya se enviaron solas a cada cliente.</p></div>
+          <span class="btn">Entendido</span>
+        </div></div>
+        <div class="vacio tarjeta" id="vacio">
+          <span class="icono ok"><i data-i="check"></i></span>
+          <div><h2>Todo al día</h2><p>Este mes llevas $1,247 en 43 ventas. Lo demás está en «Ver todo».</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="velo" id="velo"></div>
+    <div class="cajon" id="cajon">
+      <span class="icono pe"><i data-i="alerta"></i></span>
+      <h2>La app se cerró al exportar en Mac</h2>
+      <p class="intro">Pasó 3 veces desde ayer. Esto es lo que quedó registrado:</p>
+      <dl class="datos">
+        <div><dt>A quién le pasó</dt><dd>Carlos Andrés Pérez (MacBook Pro) y Lucía Fernández (iMac)</dd></div>
+        <div><dt>Qué estaban haciendo</dt><dd>Exportar los subtítulos a .srt</dd></div>
+        <div><dt>Versión</dt><dd>CineCaptions 5.54 en macOS 15.2</dd></div>
+        <div><dt>Cuándo</dt><dd>Ayer a las 18:40 y hoy a las 08:03 (2 veces)</dd></div>
+      </dl>
+      <div class="tecnico">Detalle técnico: EXC_BAD_ACCESS en exportador.swift:212</div>
+      <div class="acciones">
+        <span class="btn grande"><i data-i="copiar"></i>Copiar detalle</span>
+        <span class="btn grande prim" id="resolver"><i data-i="check"></i>Marcar como resuelto</span>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="subs"></div>
+<div id="capa"></div>
+<script src="motor.js"></script>
+<script>
+const DURACION = 20;
+function escena() {
+  portada(1, 'Bandeja de tareas', 'La app abre en lo que hay que hacer hoy. Cada tarea, un botón.');
+
+  texto('#titulo', [[0, 'Hoy tienes <em>3 cosas</em> por hacer'], [7.7, 'Hoy tienes <em>2 cosas</em> por hacer'],
+                    [13.5, 'Hoy te queda <em>1 cosa</em>'], [15.0, 'Listo: <em>nada pendiente</em>']]);
+  entra('#cabeza', 3.0);
+  ['#t1', '#t2', '#t3'].forEach((s, i) => entra(s, 3.15 + i * 0.15));
+  sub(3.5, 6.3, 'Al abrir, la app te dice <b>qué hay que hacer hoy</b>. Nada de buscar entre 7 páginas.');
+
+  // 1. Avisar a los 6
+  texto('#t1-txt', [[0, 'Avisar a los 6'], [5.75, 'Enviando…']]);
+  funde('#t1-hecho', 6.3, 0, 1);
+  colapsa('#r1', 7.5);
+  sub(6.5, 9.3, 'Un clic y listo: el aviso sale a los 6 clientes y la tarea <b>se va de la lista</b>.');
+
+  // 2. Ver el error, en palabras simples
+  funde('#velo', 9.8, 0, 1, 0.4);
+  A('#cajon', 9.8, 0.6, { translate: ['600px 0', '0 0'] });
+  sub(10.0, 12.9, 'Los errores se explican <b>en palabras simples</b>: a quién, cuándo y qué estaba haciendo.');
+  A('#cajon', 12.95, 0.45, { translate: ['0 0', '600px 0'] }, { easing: 'ease-in' });
+  funde('#velo', 12.95, 1, 0, 0.4);
+  funde('#t2-hecho', 13.1, 0, 1);
+  colapsa('#r2', 13.7);
+
+  // 3. Entendido: la bandeja queda vacía
+  colapsa('#r3', 14.75);
+  entra('#vacio', 15.1);
+  sub(13.4, 16.8, 'Al terminar, la bandeja queda vacía: <b>sabes que todo está en orden</b>.');
+
+  cierre(17.2, 1, 'Bandeja de tareas', ['Abre en lo que importa hoy', 'Cada tarea tiene un solo botón', 'Las 7 páginas quedan detrás de «Ver todo»']);
+  cursor([
+    { t: 5.6, el: '#t1 .btn', clic: true },
+    { t: 9.5, el: '#t2 .btn', clic: true, mov: 1 },
+    { t: 12.6, el: '#resolver', clic: true, mov: 1 },
+    { t: 14.5, el: '#t3 .btn', clic: true },
+  ], { hasta: 16.9 });
+}
+</script>
+</body>
+</html>

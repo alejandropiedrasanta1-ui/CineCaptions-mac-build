@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Propuesta 5 · Línea de tiempo</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .pagina { display: grid; grid-template-columns: 1fr 390px; gap: 34px; padding: 24px 48px 0; }
+  .cab h1 { font-size: 34px; font-weight: 800; }
+  .cab p { margin-top: 4px; font-size: 17px; color: var(--suave); }
+  .feed { margin-top: 22px; }
+  .dia { margin: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--tenue); }
+  .ev { display: flex; gap: 16px; padding: 16px 20px; }
+  .ev .icono { width: 42px; height: 42px; border-radius: 11px; }
+  .ev .icono svg.i { width: 20px; height: 20px; }
+  .ev .cuerpo { flex: 1; min-width: 0; }
+  .ev .linea { display: flex; align-items: baseline; gap: 12px; font-size: 18px; }
+  .ev .linea time { margin-left: auto; font-size: 14px; color: var(--tenue); white-space: nowrap; }
+  .ev .sub-l { margin-top: 2px; font-size: 16px; color: var(--suave); }
+  .ev .acciones { position: relative; display: flex; gap: 10px; margin-top: 12px; }
+  .ev .acciones .hecho { position: absolute; left: 0; top: 4px; }
+  .ev.nuevo { border-color: var(--elegida-b); background: color-mix(in srgb, var(--elegida) 55%, var(--sup)); }
+  .confirmar, .ranura-acc { overflow: hidden; }
+  .confirmar > div { margin-top: 12px; padding: 14px 16px; background: var(--fondo); border: 1px solid var(--borde-f); border-radius: 10px; }
+  .confirmar p { font-size: 16px; }
+  .confirmar .fila-b { display: flex; gap: 10px; margin-top: 12px; }
+  .lado { display: grid; align-content: start; gap: 18px; }
+  .resumen { padding: 24px 26px; }
+  .resumen h2, .atajos h2 { font-size: 20px; }
+  .dato { display: flex; align-items: baseline; justify-content: space-between; padding: 13px 0; font-size: 17px; color: var(--suave); border-bottom: 1px solid var(--borde); }
+  .dato:last-child { border-bottom: 0; padding-bottom: 0; }
+  .dato b { font-size: 24px; font-weight: 800; color: var(--texto); }
+  .atajos { padding: 24px 26px; }
+  .atajos .btn { justify-content: flex-start; width: 100%; margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="ventana">
+  <div class="barra"><span class="logo"></span>CineCaptions Ventas<span class="ejemplo">Datos de ejemplo</span></div>
+  <div class="contenido">
+    <div class="pagina">
+      <div>
+        <div class="cab" id="cab"><h1>Lo que pasó</h1><p>Todo tu negocio en orden, lo nuevo siempre arriba</p></div>
+        <div class="feed">
+          <div class="dia" id="dia-hoy">Hoy</div>
+          <div class="ranura" id="r00"><div class="ev tarjeta nuevo">
+            <span class="icono vi"><i data-i="campana"></i></span>
+            <div class="cuerpo"><div class="linea"><span>Enviaste el aviso de la <b>5.54</b> a 6 clientes</span><time>ahora</time></div>
+            <div class="sub-l">Te avisaremos cuando cada uno actualice.</div></div>
+          </div></div>
+          <div class="ranura" id="r0"><div class="ev tarjeta nuevo">
+            <span class="icono ok"><i data-i="dinero"></i></span>
+            <div class="cuerpo"><div class="linea"><span><b>Pablo Méndez</b> compró CineCaptions · $29</span><span class="pastilla vi">Nueva</span><time>hace un momento</time></div>
+            <div class="sub-l">La licencia se envió sola a su correo.</div></div>
+          </div></div>
+          <div class="ranura" id="e1"><div class="ev tarjeta">
+            <span class="icono ok"><i data-i="dinero"></i></span>
+            <div class="cuerpo"><div class="linea"><span><b>Mariana López</b> compró CineCaptions · $29</span><time>10:42</time></div>
+            <div class="sub-l">Usó el cupón NAVIDAD.</div></div>
+          </div></div>
+          <div class="ranura" id="e2"><div class="ev tarjeta" id="e2-ev">
+            <span class="icono pe"><i data-i="alerta"></i></span>
+            <div class="cuerpo"><div class="linea"><span>La app se cerró al exportar en Mac</span><span class="pastilla ok" id="e2-hecho">Resuelto</span><time>08:03</time></div>
+            <div class="sub-l">3 veces, en 2 equipos con la versión 5.54.</div>
+            <div class="ranura-acc" id="e2-acc"><div class="acciones"><span class="btn chico" id="e2-ver">Ver detalle</span><span class="btn chico prim" id="e2-ok"><i data-i="check"></i>Marcar resuelto</span></div></div></div>
+          </div></div>
+          <div class="dia" id="dia-ayer">Ayer</div>
+          <div class="ranura" id="e3"><div class="ev tarjeta">
+            <span class="icono vi"><i data-i="actualizar"></i></span>
+            <div class="cuerpo"><div class="linea"><span>Salió la versión <b>5.54</b></span><time>12:00</time></div>
+            <div class="sub-l">6 clientes todavía no actualizan.</div>
+            <div class="acciones" id="e3-acc"><span class="btn chico prim" id="e3-avisar"><i data-i="enviar"></i>Avisarles</span><span class="pastilla ok hecho" id="e3-hecho">Aviso enviado a los 6</span></div>
+            <div class="confirmar" id="confirmar"><div>
+              <p>Se enviará el aviso de la 5.54 a 6 clientes: Lucía Fernández, Daniela Ortiz y 4 más.</p>
+              <div class="fila-b"><span class="btn chico prim" id="enviar"><i data-i="enviar"></i>Enviar aviso</span><span class="btn chico fantasma">Cancelar</span></div>
+            </div></div></div>
+          </div></div>
+          <div class="ranura" id="e4"><div class="ev tarjeta">
+            <span class="icono vi"><i data-i="equipo"></i></span>
+            <div class="cuerpo"><div class="linea"><span><b>Carlos Andrés Pérez</b> activó su licencia en un 2.º equipo</span><time>09:15</time></div></div>
+          </div></div>
+          <div class="ranura" id="e5"><div class="ev tarjeta">
+            <span class="icono ok"><i data-i="cupon"></i></span>
+            <div class="cuerpo"><div class="linea"><span><b>Lucía Fernández</b> canjeó el cupón NAVIDAD</span><time>08:20</time></div></div>
+          </div></div>
+        </div>
+      </div>
+      <div class="lado" id="lado">
+        <div class="resumen tarjeta">
+          <h2>Hoy, en números</h2>
+          <div class="dato">Ventas<b id="d-ventas">$29</b></div>
+          <div class="dato">Licencias nuevas<b id="d-lic">1</b></div>
+          <div class="dato">Errores abiertos<b id="d-err">1</b></div>
+          <div class="dato">Clientes por avisar<b id="d-avisar">6</b></div>
+        </div>
+        <div class="atajos tarjeta">
+          <h2>Atajos</h2>
+          <span class="btn grande"><i data-i="campana"></i>Anunciar una versión</span>
+          <span class="btn grande"><i data-i="cupon"></i>Crear un cupón</span>
+          <span class="btn grande"><i data-i="buscar"></i>Buscar un cliente</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="subs"></div>
+<div id="capa"></div>
+<script src="motor.js"></script>
+<script>
+const DURACION = 19.5;
+function escena() {
+  portada(5, 'Línea de tiempo', 'Todo lo que pasa en tu negocio, en orden, como un chat.');
+
+  // Lo que llega durante el video empieza cerrado
+  A('#r00', 0, 0.01, { height: ['0px', '0px'], opacity: [0, 0] });
+  A('#r0', 0, 0.01, { height: ['0px', '0px'], opacity: [0, 0] });
+  A('#confirmar', 0, 0.01, { height: ['0px', '0px'], opacity: [0, 0] });
+  funde('#e2-hecho', 0, 0, 0, 0.01);
+  funde('#e3-hecho', 0, 0, 0, 0.01);
+
+  entra('#cab', 3.0);
+  ['#dia-hoy', '#e1', '#e2', '#dia-ayer', '#e3', '#e4', '#e5'].forEach((s, i) => entra(s, 3.1 + i * 0.08, { dy: 14 }));
+  entra('#lado', 3.2, { dx: 20, dy: 0 });
+  sub(3.5, 6.0, 'Todo lo que pasa en tu negocio, <b>en orden, como un chat</b>.');
+
+  // Llega una venta
+  expande('#r0', 6.2);
+  numero('#d-ventas', [[6.5, 0.6, 29, 58]], dolares);
+  numero('#d-lic', [[6.5, 0.4, 1, 2]]);
+  sub(6.3, 9.0, 'Las ventas nuevas <b>aparecen solas</b> y el resumen se actualiza.');
+
+  // Resolver el error ahí mismo
+  funde('#e2-ver', 9.75, 1, 0, 0.2);
+  funde('#e2-ok', 9.75, 1, 0, 0.2);
+  funde('#e2-hecho', 9.85, 0, 1, 0.3);
+  colapsa('#e2-acc', 10.0, 0.45);
+  funde('#e2-ev', 10.3, 1, 0.55, 0.4);
+  numero('#d-err', [[10.0, 0.3, 1, 0]]);
+  sub(9.5, 12.2, 'Cada evento trae <b>su botón al lado</b>: lo resuelves sin salir de aquí.');
+
+  // Avisar con una confirmación sencilla
+  expande('#confirmar', 12.75, 0.45);
+  colapsa('#confirmar', 14.25, 0.4);
+  funde('#e3-avisar', 14.25, 1, 0, 0.2);
+  funde('#e3-hecho', 14.35, 0, 1, 0.3);
+  numero('#d-avisar', [[14.4, 0.4, 6, 0]]);
+  expande('#r00', 14.9);
+  sub(12.6, 15.9, 'Lo importante pide <b>una confirmación sencilla</b>, en el mismo lugar.');
+
+  cierre(16.3, 5, 'Línea de tiempo', ['Ves lo que pasó sin ir a buscarlo', 'Cada evento trae su botón', 'Lo nuevo siempre arriba']);
+  cursor([
+    { t: 9.6, el: '#e2-ok', clic: true, mov: 1 },
+    { t: 12.6, el: '#e3-avisar', clic: true },
+    { t: 14.1, el: '#enviar', clic: true, mov: 0.7 },
+  ], { hasta: 16.0, inicio: { x: 1250, y: 780 } });
+}
+</script>
+</body>
+</html>

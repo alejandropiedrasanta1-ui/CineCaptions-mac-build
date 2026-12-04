@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Propuesta 4 · Fichas de clientes</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .pagina { padding: 32px 48px 0; }
+  .cab { display: flex; align-items: center; gap: 28px; }
+  .cab h1 { font-size: 34px; font-weight: 800; }
+  .filtros { display: flex; gap: 10px; }
+  .filtro { position: relative; display: inline-flex; align-items: center; gap: 9px; height: 42px; padding: 0 18px; font-size: 16px; font-weight: 600; color: var(--suave); border: 1px solid var(--borde); border-radius: 999px; }
+  .filtro b { color: var(--texto); }
+  .filtro .punto { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .filtro .fondo { position: absolute; inset: -1px; z-index: -1; background: var(--elegida); border: 1px solid var(--elegida-b); border-radius: 999px; }
+  .filtro { isolation: isolate; }
+  .cab .buscar { display: flex; align-items: center; gap: 10px; width: 300px; height: 42px; margin-left: auto; padding: 0 16px; font-size: 15px; color: var(--tenue); background: var(--sup); border: 1px solid var(--borde); border-radius: 10px; }
+  .grilla { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 26px; }
+  .persona { display: grid; gap: 16px; padding: 20px 22px; }
+  .persona .arriba { display: flex; align-items: center; gap: 14px; }
+  .persona b { display: block; font-size: 18px; }
+  .persona small { font-size: 14px; color: var(--tenue); }
+  .persona .abajo { position: relative; display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--tenue); }
+  .persona .abajo .otra { position: absolute; left: 0; }
+  .a2 { background: linear-gradient(135deg, #0ea5a4, #2563eb); } .a3 { background: linear-gradient(135deg, #f59e0b, #e0246e); } .a4 { background: linear-gradient(135deg, #22c55e, #0ea5a4); }
+  .cajon .cab-c { display: flex; align-items: center; gap: 18px; }
+  .cajon .avatar { width: 68px; height: 68px; font-size: 22px; }
+  .cajon h2 { font-size: 30px; }
+  .cajon .cab-c p { margin-top: 2px; font-size: 16px; color: var(--suave); }
+  .cajon .cerrar { position: absolute; top: 26px; right: 26px; display: grid; place-items: center; width: 42px; height: 42px; color: var(--suave); border: 1px solid var(--borde-f); border-radius: 10px; }
+  .estado { position: relative; height: 28px; margin-top: 24px; }
+  .estado .pastilla { position: absolute; left: 0; }
+  .cajon .dice { margin-top: 16px; font-size: 24px; font-weight: 600; line-height: 1.35; }
+  .cajon h3 { margin-top: 30px; font-size: 16px; font-weight: 600; color: var(--tenue); }
+  .botones { display: grid; gap: 12px; margin-top: 14px; }
+  .botones .btn { justify-content: flex-start; width: 100%; }
+  .botones .l2 { position: absolute; inset: -1px; display: flex; align-items: center; gap: 8px; padding: 0 22px; color: var(--exito); background: #142219; border: 1px solid #2c5a41; border-radius: 10px; }
+  .datos { display: grid; gap: 8px; margin-top: 30px; padding-top: 20px; font-size: 16px; color: var(--suave); border-top: 1px solid var(--borde); }
+</style>
+</head>
+<body>
+<div class="ventana">
+  <div class="barra"><span class="logo"></span>CineCaptions Ventas<span class="ejemplo">Datos de ejemplo</span></div>
+  <div class="contenido">
+    <div class="pagina">
+      <div class="cab" id="cab">
+        <h1>Clientes</h1>
+        <div class="filtros">
+          <span class="filtro" id="f1"><span class="fondo" id="f1-fondo"></span>Todos <b>142</b></span>
+          <span class="filtro av" id="f2"><span class="fondo" id="f2-fondo"></span><span class="punto"></span><span style="color:var(--suave)">Necesitan algo <b id="cuenta">5</b></span></span>
+          <span class="filtro vi"><span class="punto"></span><span style="color:var(--suave)">Nuevos <b>9</b></span></span>
+        </div>
+        <span class="buscar"><i data-i="buscar"></i>Buscar un cliente</span>
+      </div>
+      <div class="grilla" id="grilla"></div>
+    </div>
+    <div class="velo" id="velo"></div>
+    <div class="cajon" id="cajon">
+      <span class="cerrar" id="cerrar"><i data-i="cerrar"></i></span>
+      <div class="cab-c"><span class="avatar a3">LF</span><div><h2>Lucía Fernández</h2><p>lucia.fernandez@ejemplo.com</p></div></div>
+      <div class="estado"><span class="pastilla av" id="e-vieja">Versión vieja</span><span class="pastilla vi" id="e-avisada">Avisada hoy</span></div>
+      <p class="dice">Lucía usa la versión 5.52. Ya salió la 5.54, que exporta más rápido.</p>
+      <h3>¿Qué quieres hacer?</h3>
+      <div class="botones">
+        <span class="btn grande prim" id="avisar"><i data-i="enviar"></i>Mandarle el aviso de la versión nueva<span class="l2" id="avisado"><i data-i="check"></i>Aviso enviado</span></span>
+        <span class="btn grande"><i data-i="correo"></i>Reenviar su licencia</span>
+        <span class="btn grande"><i data-i="equipo"></i>Ver sus 2 equipos</span>
+      </div>
+      <div class="datos"><span>Compró el 14 de noviembre · $29</span><span>Licencia CC-4F7K-92QD · 2 equipos</span></div>
+    </div>
+  </div>
+</div>
+<div id="subs"></div>
+<div id="capa"></div>
+<script src="motor.js"></script>
+<script>
+const DURACION = 19.5;
+// [nombre, iniciales, color del avatar, estado, clase del estado, detalle, ¿necesita algo?]
+const GENTE = [
+  ['Mariana López', 'ML', '', 'Todo bien', 'ok', '2 equipos · 5.54', 0],
+  ['Carlos Andrés Pérez', 'CP', 'a2', 'Pago en disputa', 'pe', '1 equipo · 5.54', 1],
+  ['Lucía Fernández', 'LF', 'a3', 'Versión vieja', 'av', '2 equipos · 5.52', 1],
+  ['Andrés Cifuentes', 'AC', 'a4', 'Todo bien', 'ok', '1 equipo · 5.54', 0],
+  ['María Fernanda Castillo', 'MC', '', 'Nueva', 'vi', 'Compró hoy', 0],
+  ['José Ramírez', 'JR', 'a2', 'No ha abierto la app', 'te', '0 equipos', 1],
+  ['Daniela Ortiz', 'DO', 'a3', 'Versión vieja', 'av', '1 equipo · 5.50', 1],
+  ['Pablo Méndez', 'PM', 'a4', 'Todo bien', 'ok', '2 equipos · 5.54', 0],
+  ['Sofía Herrera', 'SH', '', 'Todo bien', 'ok', '1 equipo · 5.54', 0],
+  ['Diego Morales', 'DM', 'a2', 'Versión vieja', 'av', '1 equipo · 5.52', 1],
+  ['Valeria Ruiz', 'VR', 'a3', 'Nueva', 'vi', 'Compró ayer', 0],
+  ['Tomás Aguilar', 'TA', 'a4', 'Todo bien', 'ok', '2 equipos · 5.54', 0],
+];
+function escena() {
+  $('#grilla').innerHTML = GENTE.map(([n, ini, col, est, cl, det], i) => `
+    <div class="persona tarjeta" id="p${i}">
+      <div class="arriba"><span class="avatar ${col}">${ini}</span><div><b>${n}</b><small>${n.split(' ')[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')}@ejemplo.com</small></div></div>
+      <div class="abajo"><span class="pastilla ${cl}" id="p${i}-e">${est}</span>${i === 2 ? '<span class="pastilla vi otra" id="p2-otra">Avisada hoy</span>' : ''}<span>${det}</span></div>
+    </div>`).join('');
+
+  portada(4, 'Fichas de clientes', 'Cada cliente es una ficha con un color que dice cómo está.');
+
+  entra('#cab', 3.0);
+  GENTE.forEach((_, i) => entra('#p' + i, 3.1 + (i % 4) * 0.07 + Math.floor(i / 4) * 0.12, { dy: 14 }));
+  funde('#f2-fondo', 0, 0, 0, 0.01);
+  funde('#p2-otra', 0, 0, 0, 0.01);
+  funde('#e-avisada', 0, 0, 0, 0.01);
+  funde('#avisado', 0, 0, 0, 0.01);
+  sub(3.5, 6.0, 'Cada cliente es una ficha con <b>un color que dice cómo está</b>.');
+
+  // Filtro: solo quien necesita algo
+  funde('#f1-fondo', 6.15, 1, 0, 0.25);
+  funde('#f2-fondo', 6.15, 0, 1, 0.25);
+  GENTE.forEach((g, i) => { if (!g[6]) funde('#p' + i, 6.25, 1, 0.16, 0.4); });
+  sub(6.3, 9.0, 'Un filtro y ves <b>solo a quien necesita algo</b>.');
+
+  // La ficha de Lucía
+  funde('#velo', 9.4, 0, 1, 0.4);
+  A('#cajon', 9.4, 0.6, { translate: ['620px 0', '0 0'] });
+  sub(9.5, 12.4, 'La ficha cuenta <b>qué pasa y qué puedes hacer</b>, con botones grandes.');
+  funde('#avisado', 12.55, 0, 1, 0.3);
+  funde('#e-vieja', 12.7, 1, 0, 0.25);
+  funde('#e-avisada', 12.7, 0, 1, 0.25);
+  A('#cajon', 13.9, 0.45, { translate: ['0 0', '620px 0'] }, { easing: 'ease-in' });
+  funde('#velo', 13.9, 1, 0, 0.4);
+  funde('#p2-e', 14.3, 1, 0, 0.3);
+  funde('#p2-otra', 14.3, 0, 1, 0.3);
+  texto('#cuenta', [[0, '5'], [14.4, '4']]);
+  funde('#p2', 14.9, 1, 0.16, 0.5);
+  sub(12.7, 15.9, 'Hecho el aviso, la ficha cambia de color y <b>el contador baja</b>.');
+
+  cierre(16.3, 4, 'Fichas de clientes', ['Piensas en personas, no en tablas', 'El color dice cómo está cada cliente', 'Los botones dicen qué puedes hacer']);
+  cursor([
+    { t: 6.05, el: '#f2', clic: true, mov: 1 },
+    { t: 9.3, el: '#p2', clic: true, fx: 0.4 },
+    { t: 12.45, el: '#avisar', clic: true, fx: 0.35, mov: 1 },
+    { t: 13.75, el: '#cerrar', clic: true },
+  ], { hasta: 16.0, inicio: { x: 1250, y: 780 } });
+}
+</script>
+</body>
+</html>

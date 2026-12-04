@@ -575,6 +575,7 @@ def quieto(w):
 
 
 def ventana(url, clave=servidor_prueba.CLAVE, cargar=True, mostrar=False):
+    aplicacion()   # (sin QApplication, Qt aborta al crear la ventana: pasaba al correr una prueba sola)
     w = v.VentanaPrincipal(v.Configuracion(), url, captura=True)
     w.mensajes, w.preguntas = [], []
     w._mensaje = lambda titulo, texto, tipo='error': w.mensajes.append((titulo, texto))
@@ -635,8 +636,13 @@ def prueba_ventana():
     revisar('$58.00' in w.t_hoy.valor.text() and '2 ventas' == w.t_hoy.detalle.text(), 'tarjeta Hoy: $58.00 y 2 ventas')
     revisar('$608.00' in w.t_total.valor.text() and '4 bloqueadas' == w.t_lic.detalle.text(), 'tarjetas Total y Licencias')
     revisar('23' in w.t_equipos.valor.text() and '26' in w.t_equipos.detalle.text(), 'tarjeta de equipos activos en 30 días')
-    revisar(w.barra.botones['canjes'].contador == 3 and w.barra.botones['versiones'].contador == 9
-            and w.barra.botones['ventas'].contador == 24, 'la isla del menú con los contadores')
+    esperar(lambda: w.barra.botones['clientes'].contador == 8, 'el contador de Clientes (con los errores sin ver)')
+    revisar(w.btn_sub['canjes'].text() == 'Gumroad  3' and w.barra.botones['clientes'].contador == 8
+            and w.barra.botones['ventas'].contador == 24 and set(w.barra.botones) == {c for c, _i, _t in v.PAGINAS},
+            '2.14: la isla con 5 páginas y sus contadores (los canjes, en la pestaña «Gumroad»)')
+    revisar(w.t_total.detalle.text() == '22 ventas pagadas · 2 reembolsos' and not w.t_reemb.isVisible()
+            and not w.t_equipos.isVisible() and '26 equipos activados' in w.t_lic.toolTip(),
+            '2.14: el Resumen con 4 tarjetas (los reembolsos en Total; los equipos, en el globito de Licencias)')
     revisar(srv.acciones_recibidas[:1] == ['panel'], '«Actualizar» empieza con una sola petición (panel)')
 
     # Resumen: gráfica, versiones y últimas ventas
@@ -713,7 +719,9 @@ def prueba_ventana():
     revisar(w.panel.clave.text() == 'CC-7K2M-Q9XA-4HBR-T3WZ' and len(filas_equipo(w)) == 2, 'panel: clave y 2 equipos')
     revisar(all(f.version.text() == '5.54' and f.version.isVisibleTo(f) for f in filas_equipo(w))
             and 'Windows 11' in filas_equipo(w)[0].detalle.texto(), 'panel: cada equipo con su versión y su sistema')
-    revisar(w.panel.btn_reembolso.isVisible() and w.panel.btn_recurrente.isVisible(), 'panel: acciones de una venta pagada')
+    revisar(not w.panel.btn_reembolso.isHidden() and not w.panel.btn_recurrente.isHidden()
+            and w.panel._paginas['pago'].isAncestorOf(w.panel.btn_reembolso) and not w.panel.nota_reembolso.isVisibleTo(w.panel.sec_ped),
+            'panel: las acciones del pago, en la pestaña «Pago» (sin textos de explicación)')
     revisar(w.panel.visible(w.panel.sec_hist) and w.panel.historial.eventos and w.panel.historial._lista.count() > 0,
             'panel: historial en línea de tiempo')
     revisar(w.panel.visible(w.panel.sec_notas) and w.panel.fila_limite.isVisible() and w.panel.btn_editar.isVisible(),
@@ -821,7 +829,7 @@ def prueba_ventana():
     # Avisar que actualice (y reenviar con forzar si ya se le avisó)
     fila = elegir(w, w.tabla_v, lambda f: f['nombre'] == 'Lucía Fernández')
     esperar(lambda: quieto(w) and w.panel.avisos_licencia is not None, 'avisos de la licencia')
-    revisar(w.panel.btn_avisar.isVisible() and w.panel.btn_avisar.text().strip() == 'Avisar que actualice a la 5.54',
+    revisar(not w.panel.btn_avisar.isHidden() and w.panel.btn_avisar.text().strip() == 'Avisar que actualice a la 5.54',
             'equipo desactualizado: «Avisar que actualice a la 5.54»')
     w._confirmar = lambda pregunta, *a, **k: w.preguntas.append(pregunta) and False   # «Cancelar»
     n = len(datos.avisos)
@@ -877,7 +885,7 @@ def prueba_ventana():
     esperar(lambda: quieto(w) and w.modelo_v.rowCount() == 3, 'filtro «Pagos sin completar»')
     revisar(w.modelo_v.rowCount() == 3, 'filtro «Pagos sin completar»: 3')
     elegir(w, w.tabla_v, lambda f: f['estado'] == 'pendiente')
-    revisar(not w.panel.btn_bloquear.isVisible() and w.panel.btn_recurrente.isVisible(), 'pago sin completar: solo consultar Recurrente')
+    revisar(w.panel.btn_bloquear.isHidden() and not w.panel.btn_recurrente.isHidden(), 'pago sin completar: solo consultar Recurrente')
     w.filtro.setCurrentIndex(w.filtro.findData(''))
     esperar(lambda: quieto(w) and w.modelo_v.rowCount() == 24, 'filtro normal')
 
@@ -893,46 +901,44 @@ def prueba_ventana():
                 and sum(1 for l in lineas[1:] if l[-2] == 'LANZAMIENTO' and l[-1].replace(',', '.') == '10.00') == 3,
                 'Exportar CSV de ventas: 24 filas con versión, último uso y el cupón (las 3 de LANZAMIENTO, −$10)')
 
-        # Versiones
-        w.ir_a('versiones')
-        esperar(lambda: quieto(w) and w.modelo_ver.rowCount() > 0, 'página Versiones')
+        # Clientes (2.14: las fichas son los clientes de la Versiones de antes)
+        w.ir_a('clientes')
+        esperar(lambda: quieto(w) and w.modelo_ver.rowCount() > 0 and w.grilla.fichas, 'página Clientes')
+        w._poner_fichas()
         clientes = {e['licencia_id'] for e in w.versiones['equipos']}
-        revisar(w.modelo_ver.rowCount() == len(clientes) and sum(c['equipos'] for c in w.modelo_ver.filas) == 26 - 2 - 1
-                and w.grafica_versiones.filas, 'Versiones: un cliente por fila (con todos sus equipos) y la gráfica')
-        activos = [c for c in w.modelo_ver.filas if c['licencia_estado'] == 'activa']
-        revisar(w.filtro_ver.botones['desactualizado'].text().endswith(str(v.contar_estados(activos, w.modelo_ver)['desactualizado'])),
-                'Versiones: cada filtro con su cantidad (clientes con la licencia activa)')
-        w.filtro_ver.poner('desactualizado')
-        revisar(w.proxy_ver.rowCount() == sum(1 for c in activos if w.modelo_ver.estado(c) == 'desactualizado') > 0,
-                'filtro «Desactualizados»')
-        w.filtro_ver.poner('sin_datos')
-        revisar(w.proxy_ver.rowCount() == sum(1 for c in activos if not any(v.texto_version(e['version']) for e in c['filas'])),
-                'filtro «Sin datos»')
-        w.filtro_ver.poner('todos')
+        revisar(w.modelo_ver.rowCount() == len(clientes) == len(w.grilla.fichas)
+                and sum(c['equipos'] for c in w.modelo_ver.filas) == 26 - 2 - 1 and w.grafica_versiones.filas,
+                'Clientes: una ficha por cliente (con todos sus equipos)')
+        p = w.plan_versiones
+        revisar(p.compacta and p.isVisible() and p.btn_avisar.isVisible()
+                and f"Avisar a los {p.cuenta['por_avisar']} " in p.btn_avisar.text()
+                and not p.barra.isVisible() and not p.lbl_detalle.isVisible() and p.height() < 80
+                and 'no tienen la 5.54' in p.lbl_frase.text(),
+                f'arriba de las fichas, en una línea: quién va atrasado y «{p.btn_avisar.text().strip()}» ({p.height()} px)')
+        w.filtro_fichas.poner('necesitan')
+        cuantos = int(w.filtro_fichas.botones['necesitan'].text().split()[-1])
+        revisar(len(w.grilla.fichas) == cuantos > 0 and all(f.estado[2] for f in w.grilla.fichas),
+                f'filtro «Necesitan algo» ({len(w.grilla.fichas)} de {cuantos})')
+        w.filtro_fichas.poner('todos')
         peticiones = len(srv.acciones_recibidas)
-        w.buscar_ver.setText('macbook')
-        esperar(lambda: quieto(w), 'búsqueda en versiones')
-        revisar(w.proxy_ver.rowCount() == 3 and len(srv.acciones_recibidas) == peticiones,
-                'búsqueda en versiones, también en el nombre de sus equipos (sin pedir nada al servidor)')
-        w.buscar_ver.clear()
-        esperar(lambda: quieto(w), 'quieto')
-        e = elegir(w, w.tabla_ver, lambda e: e['cliente'] == 'Ricardo Alvarado' and e['version'] == '5.53')
-        cv = {c: i for i, (c, _t, _a) in enumerate(v.ModeloVersiones.COLUMNAS)}
-        n = w.modelo_ver.buscar('id', e['id'])[0]
-        revisar(w.modelo_ver.index(n, cv['version']).data(v.ROL_INSIGNIA)[:2] == ('5.53', v.AVISO)
-                and w.modelo_ver.index(n, cv['pcs']).data() == '2 equipos'
-                and w.modelo_ver.index(n, cv['pcs']).data(v.ROL_SEGUNDA) == '1 con una versión vieja'
-                and w.modelo_ver.index(n, cv['aviso']).data().startswith('Avisado')
-                and '5.54' in w.modelo_ver.index(n, cv['aviso']).data(v.Qt.ItemDataRole.ToolTipRole),
-                'Versiones: la versión más vieja de sus equipos, cuántos van atrás y el aviso de la 5.54')
-        revisar(w.panel.tipo.text().startswith('LICENCIA') and w.panel.nombre.texto() == 'Ricardo Alvarado'
+        w.buscar_fichas.setText('macbook')
+        esperar(lambda: quieto(w) and not w._timer_fichas.isActive(), 'búsqueda en clientes')
+        revisar(len(w.grilla.fichas) == 3 and len(srv.acciones_recibidas) == peticiones,
+                'búsqueda en Clientes, también en el nombre de sus equipos (sin pedir nada al servidor)')
+        w.buscar_fichas.clear()
+        esperar(lambda: quieto(w) and not w._timer_fichas.isActive(), 'quieto')
+        ficha = next(f for f in w.grilla.fichas if f.cliente['cliente'] == 'Ricardo Alvarado')
+        ficha.click()
+        esperar(lambda: quieto(w) and w.panel.detalle is not None, 'su licencia en el panel')
+        revisar(ficha.estado[0].startswith('Avisado') and w.panel.tipo.text().startswith('LICENCIA')
+                and w.panel.nombre.texto() == 'Ricardo Alvarado'
                 and w.panel.btn_avisar.text().strip() == 'Reenviar aviso de la 5.54'
                 and not w.panel.btn_eliminar.isVisible(),
-                'elegir un cliente abre su licencia en el panel (sin «Eliminar venta»: eso es en Ventas)')
+                'una ficha abre su licencia en el panel (sin «Eliminar venta»: eso es en Ventas)')
         w.exportar_csv()
         lineas = list(csv.reader(ruta.read_text(encoding='utf-8-sig').splitlines(), delimiter=v.separadores_excel()[0]))
         revisar(len(lineas) == len(w.versiones['equipos']) + 1 and 'Versión anterior' in lineas[0] and 'Sistema' in lineas[0],
-                'Exportar CSV de versiones: un equipo por fila, con todos sus datos')
+                'Exportar CSV desde Clientes: un equipo por fila, con todos sus datos')
     finally:
         v.QFileDialog.getSaveFileName = original
 
@@ -1130,9 +1136,11 @@ def prueba_casos_ventana():
             and not filas_equipo(w)[0].version.isVisibleTo(filas_equipo(w)[0]), 'servidor anterior: el panel sin lo nuevo, con su nota')
     apretar(w, w.panel.btn_bloquear, 'bloquear con el servidor anterior')
     revisar(srv.datos.licencia(w.panel.detalle['licencia']['id'])['estado'] == 'bloqueada', 'servidor anterior: las acciones de antes funcionan')
-    w.ir_a('versiones')
-    esperar(lambda: quieto(w), 'Versiones con el servidor anterior')
-    revisar(w.tabla_ver.mensaje_vacio == v.FALTA_SERVIDOR and w.modelo_ver.rowCount() == 0, 'servidor anterior: Versiones lo dice')
+    w.ir_a('clientes')
+    esperar(lambda: quieto(w) and not w._timer_fichas.isActive(), 'Clientes con el servidor anterior')
+    w._poner_fichas()
+    revisar(w.grilla.mensaje == v.FALTA_SERVIDOR and not w.grilla.fichas and w.modelo_ver.rowCount() == 0,
+            'servidor anterior: Clientes lo dice')
     w.mensajes.clear()
     w.anunciar()
     revisar(w.mensajes and w.mensajes[-1][0] == 'Falta el servidor nuevo', 'servidor anterior: «Anunciar» explica que falta subirlo')
@@ -1579,7 +1587,7 @@ def prueba_errores_clientes():
     esperar(lambda: quieto(w), 'quieto')
     fila = elegir_error(w, lambda x: x['id'] == resolve['id'])
 
-    # «Abrir licencia»: la venta de ese cliente; si no está en la tabla, el equipo del error en Versiones
+    # «Abrir licencia»: la venta de ese cliente; si no está en la tabla, su ficha en Clientes
     w.mensajes.clear()
     apretar(w, pe.btn_licencia, 'abrir licencia')
     esperar(lambda: quieto(w) and w.panel.detalle is not None, 'licencia del error')
@@ -1589,11 +1597,12 @@ def prueba_errores_clientes():
     ventas_cargadas = list(w.modelo_v.filas)
     w.modelo_v.cargar([])   # (como si una búsqueda la escondiera)
     w._abrir_licencia(fila)
-    esperar(lambda: quieto(w) and w.panel.detalle is not None and w.pagina == 'versiones', 'licencia en Versiones')
-    actual = w._fila_actual(w.tabla_ver)
+    esperar(lambda: quieto(w) and w.panel.detalle is not None and w.pagina == 'clientes', 'licencia en Clientes')
+    actual = w.grilla.fila_elegida()
     revisar(actual is not None and actual['licencia_id'] == fila['licencia_id']
             and any(e['equipo'] == fila['equipo'] for e in actual['filas'])
-            and w.panel.clave.text() == 'CC-7K2M-Q9XA-4HBR-T3WZ', 'si la venta no está en la tabla: el cliente del error en Versiones')
+            and w.panel.clave.text() == 'CC-7K2M-Q9XA-4HBR-T3WZ',
+            'si la venta no está en la tabla: la ficha del cliente del error, elegida en Clientes')
     w.modelo_v.cargar(ventas_cargadas)
 
     # «Marcar todo como visto», con confirmación
@@ -1999,11 +2008,13 @@ def prueba_eliminar():
     w.ir_a('ventas')
     fila = elegir(w, w.tabla_v, lambda f: f['nombre'] == 'Sofía Rodríguez')
     b = w.panel.btn_eliminar
+    w.panel.btn_pestana['pago'].click()   # (2.14: lo del pago, en «Pago»)
     revisar(b.isVisible() and b.isEnabled() and b.text().strip() == 'Eliminar venta' and b.property('tipo') == 'peligro'
             and 'no se borra' in w.panel.nota_eliminar.text(), 'al elegir una venta: «Eliminar venta», en rojo, con su nota')
-    revisar(not hasattr(w.panel, 'btn_eliminar_arriba') and w.panel.pila.currentWidget() is w.panel._paginas['licencia']
-            and b.mapTo(w.panel, v.QPoint(0, 0)).y() < w.panel.height(),
-            '2.3: sin la papelera de arriba; en la pestaña «Licencia» se ve «Eliminar venta» sin bajar')
+    revisar(not hasattr(w.panel, 'btn_eliminar_arriba') and w.panel.pila.currentWidget() is w.panel._paginas['pago']
+            and b.mapTo(w.panel, v.QPoint(0, 0)).y() < w.panel.height() and not w.panel.nota_eliminar.isVisible()
+            and 'no se borra' in b.toolTip(),
+            '2.14: «Eliminar venta» en la pestaña «Pago», sin bajar; su explicación, en el globito')
     respuesta['ok'] = False
     b.click()
     esperar(lambda: quieto(w), 'cancelar eliminar')
@@ -2103,8 +2114,8 @@ def prueba_eliminar():
         w.ir_a('ventas')
         elegir(w, w.tabla_v, lambda f: f['nombre'] == 'Mariana López')
         i = w.filtro.findData('eliminadas')
-        revisar(w.panel.con_eliminar is False and w.panel.btn_eliminar.isVisible() and not w.panel.btn_eliminar.isEnabled()
-                and 'pagos/admin.php' in w.panel.nota_eliminar.text() and not w.filtro.model().item(i).isEnabled(),
+        revisar(w.panel.con_eliminar is False and not w.panel.btn_eliminar.isHidden() and not w.panel.btn_eliminar.isEnabled()
+                and 'pagos/admin.php' in w.panel.nota_eliminar.text() and not w.panel.nota_eliminar.isHidden() and not w.filtro.model().item(i).isEnabled(),
                 f"{opciones}: «Eliminar venta» apagado, con la nota de que falta el servidor nuevo, y sin el filtro")
         menu = w._armar_menu_tabla(w.tabla_v, w._fila_actual(w.tabla_v))
         revisar(not [a for a in menu.actions() if a.text().startswith('Eliminar venta')][0].isEnabled(),
@@ -2126,94 +2137,90 @@ def prueba_eliminar():
         srv.shutdown()
 
 
-# ------------------------------------------------------------------ 10. La página Versiones (2.2.0)
+# ------------------------------------------------------------------ 10. Versiones (2.2.0; 2.14: dentro de Clientes)
 def prueba_versiones():
-    print('Versiones: quién va atrasado y a quién avisar')
-    from PySide6.QtTest import QTest
+    print('Versiones (en Clientes): quién va atrasado y a quién avisar')
     srv, url = servidor()
     datos = srv.datos
     w = ventana(url, mostrar=True)
-    w.ir_a('versiones')
-    esperar(lambda: quieto(w) and w.modelo_ver.rowCount() > 0, 'Versiones')
+    w.ir_a('clientes')
+    esperar(lambda: quieto(w) and w.modelo_ver.rowCount() > 0 and w.grilla.fichas, 'Clientes')
+    w._poner_fichas()
+    # 2.14: con 3 columnas a 1440, achicar la ventana estando en otra página dejaba la tercera cortada al volver
+    columnas_anchas = w.grilla._columnas
+    w.ir_a('resumen')
+    w.resize(1100, 720)
+    esperar(lambda: quieto(w), 'ventana angosta')
+    w.ir_a('clientes')
+    for _ in range(5):
+        aplicacion().processEvents()
+    vista = w.scroll_fichas.viewport().width()
+    revisar(columnas_anchas >= 3 and w.grilla._columnas == 2 and w.grilla.width() <= vista
+            and all(f.geometry().right() <= vista for f in w.grilla.fichas),
+            f'fichas: al angostar la ventana en otra página, vuelven a caber ({columnas_anchas} → {w.grilla._columnas} columnas)')
+    w.resize(1440, 900)
+    esperar(lambda: quieto(w), 'ventana ancha')
+    for _ in range(5):
+        aplicacion().processEvents()
     p = w.plan_versiones
     revisar(w.modelo_ver.rowCount() == 22 and sum(c['equipos'] for c in w.modelo_ver.filas) == 26,
-            'un cliente por fila (22), con sus 26 equipos')
+            'un cliente por ficha (22), con sus 26 equipos')
     revisar({k: p.cuenta[k] for k in ('clientes', 'desactualizado', 'al_dia', 'sin_datos', 'avisados', 'por_avisar',
                                       'equipos_viejos', 'bloqueados')}
             == {'clientes': 21, 'desactualizado': 9, 'al_dia': 9, 'sin_datos': 3, 'avisados': 3, 'por_avisar': 6,
                 'equipos_viejos': 9, 'bloqueados': 1},
-            'la tarjeta cuenta clientes con la licencia activa: 9 atrasados, a 3 ya se les avisó, faltan 6')
+            'la franja cuenta clientes con la licencia activa: 9 atrasados, a 3 ya se les avisó, faltan 6')
     revisar('9 clientes' in p.lbl_frase.text() and 'todavía no tienen la 5.54' in p.lbl_frase.text()
-            and p.lbl_detalle.text() == 'Usan una versión anterior en 9 equipos. A 3 clientes ya les avisaste; faltan 6.'
-            and p.lbl_titulo.text().startswith('LA ÚLTIMA ES LA 5.54 · SALIÓ EL'),
-            'en palabras: «9 clientes todavía no tienen la 5.54», a cuántos ya se les avisó y cuándo salió')
-    revisar('9 clientes al día' in p.lbl_leyenda.text() and '9 con una versión vieja' in p.lbl_leyenda.text()
-            and '3 sin datos' in p.lbl_leyenda.text(), 'la barra con sus números en palabras (y su color)')
+            and '· 3 ya avisados' in p.lbl_frase.text()
+            and p.lbl_frase.toolTip() == 'Usan una versión anterior en 9 equipos. A 3 clientes ya les avisaste; faltan 6.',
+            'en una línea: «9 clientes todavía no tienen la 5.54»; el detalle, en su globito')
     revisar(p.btn_avisar.text().strip() == 'Avisar a los 6 que faltan…' and p.btn_avisar.property('tipo') == 'primario'
-            and p.btn_avisar.isEnabled() and p.lbl_accion.isVisible(), 'la acción principal a un clic: «Avisar a los 6 que faltan…»')
-    revisar([w.filtro_ver.botones[k].text() for k in ('todos', 'desactualizado', 'al_dia', 'sin_datos')]
-            == ['Todos  22', 'Desactualizados  9', 'Al día  9', 'Sin datos  3'],
-            'los filtros cuentan lo mismo que la tarjeta (los números de la página coinciden)')
-    revisar(not hasattr(w, 'btn_anunciar'), 'en Versiones, «Anunciar» no se repite arriba: está en la tarjeta (2.3: ni en el encabezado)')
-    cv = {c: i for i, (c, _t, _a) in enumerate(v.ModeloVersiones.COLUMNAS)}
-    primeras = [w._fila_de(w.tabla_ver, w.proxy_ver.index(n, 0)) for n in range(w.proxy_ver.rowCount())]
-    revisar([w.modelo_ver.aviso(f)[0] for f in primeras[:6]] == ['Avisar'] * 6
-            and [w.modelo_ver.aviso(f)[0].split()[0] for f in primeras[6:9]] == ['Avisado'] * 3,
-            'de entrada van primero los que faltan por avisar (con «Avisar»), después los ya avisados')
-    luis = next(c for c in w.modelo_ver.filas if c['cliente'] == 'Luis Fernando Gómez')
-    jose = next(c for c in w.modelo_ver.filas if c['cliente'] == 'José Ñúñez')
-    mariana = next(c for c in w.modelo_ver.filas if c['cliente'] == 'Mariana López')
-    revisar(w.modelo_ver.aviso(luis)[0] == 'Bloqueada' and w.modelo_ver.aviso(jose)[0] == '—'
-            and w.modelo_ver.aviso(mariana)[0] == '—' and 'ya tiene la 5.54' in w.modelo_ver.aviso(mariana)[4]
-            and w.modelo_ver.estado(jose) == 'sin_datos' and v.SIN_DATOS_VERSION
-            == w.modelo_ver.index(w.modelo_ver.buscar('id', jose['id'])[0], cv['version']).data(v.Qt.ItemDataRole.ToolTipRole),
-            'cada estado con su texto y su explicación (bloqueada, sin datos, al día)')
-    w.filtro_ver.poner('al_dia')
-    revisar(w.proxy_ver.rowCount() == 9 and luis['id'] not in [w._fila_de(w.tabla_ver, w.proxy_ver.index(n, 0))['id']
-                                                                for n in range(w.proxy_ver.rowCount())],
-            '«Al día»: sin la licencia bloqueada (no cuenta)')
-    w.filtro_ver.poner('todos')
-    # «Avisar» dentro de la tabla: un clic (de verdad, con el mouse) pregunta y manda el aviso de ese cliente
-    lucia = next(c for c in w.modelo_ver.filas if c['cliente'] == 'Lucía Fernández')
-    fila_vista = w.proxy_ver.mapFromSource(w.modelo_ver.index(w.modelo_ver.buscar('id', lucia['id'])[0], cv['aviso']))
-    w.tabla_ver.scrollTo(fila_vista)
-    aplicacion().processEvents()
-    caja = v.DelegadoBoton.caja(w.tabla_ver.visualRect(fila_vista), 'Avisar')
+            and p.btn_avisar.isEnabled() and p.btn_avisar.isVisible() and not p.lbl_accion.isVisible()
+            and p.btn_avisar.toolTip().startswith('Les llega un correo'),
+            'la acción principal a un clic: «Avisar a los 6 que faltan…» (su explicación, en el globito)')
+    revisar([w.filtro_fichas.botones[k].text() for k in ('todos', 'necesitan', 'al_dia', 'bloqueadas')]
+            == ['Todos  22', 'Necesitan algo  8', 'Al día  7', 'Bloqueadas  1'],
+            'los filtros de las fichas, con su cantidad')
+    necesitan = [f.estado[2] for f in w.grilla.fichas]
+    revisar(necesitan == sorted(necesitan, reverse=True) and w.grilla.fichas[-1].cliente['licencia_estado'] != 'activa',
+            'primero van los que necesitan algo; la bloqueada, al final')
+    luis = next(f for f in w.grilla.fichas if f.cliente['cliente'] == 'Luis Fernando Gómez')
+    jose = next(f for f in w.grilla.fichas if f.cliente['cliente'] == 'José Ñúñez')
+    mariana = next(f for f in w.grilla.fichas if f.cliente['cliente'] == 'Mariana López')
+    revisar(luis.estado[0] == 'Bloqueada' and jose.estado[0] == 'Sin datos' and 'errores sin ver' in mariana.estado[0]
+            and 'no se sabe qué versión' in jose.toolTip(), 'cada ficha con su estado en palabras (bloqueada, sin datos, errores)')
+    # Avisar a un cliente desde su ficha: el panel pregunta y manda UN aviso
+    lucia = next(f for f in w.grilla.fichas if f.cliente['cliente'] == 'Lucía Fernández')
+    revisar(lucia.estado[0] == 'Versión vieja', 'Lucía: «Versión vieja»')
+    lucia.click()
+    esperar(lambda: quieto(w) and w.panel.detalle is not None, 'la licencia de Lucía')
     n = len(datos.avisos)
     w._confirmar = lambda pregunta, *a, **k: w.preguntas.append(pregunta) and False   # «Cancelar»
-    QTest.mouseClick(w.tabla_ver.viewport(), v.Qt.MouseButton.LeftButton, v.Qt.KeyboardModifier.NoModifier,
-                     caja.center().toPoint())
-    esperar(lambda: quieto(w) and w.preguntas, 'cancelar el aviso desde la tabla')
+    apretar(w, w.panel.btn_avisar, 'avisar (y cancelar)')
     revisar(len(datos.avisos) == n and w.preguntas[-1] == '¿Avisar a Lucía Fernández que actualice a la 5.54?',
-            '«Avisar» en la tabla pregunta antes; si se cancela no sale nada')
+            '«Avisar que actualice» pregunta antes; si se cancela no sale nada')
     w._confirmar = lambda pregunta, *a, **k: w.preguntas.append(pregunta) or True
-    QTest.mouseClick(w.tabla_ver.viewport(), v.Qt.MouseButton.LeftButton, v.Qt.KeyboardModifier.NoModifier,
-                     caja.center().toPoint())
-    w._avisar_cliente(dict(lucia))   # (otro clic mientras sale: no manda otro)
-    esperar(lambda: quieto(w) and len(datos.avisos) > n, 'avisar desde la tabla')
-    esperar(lambda: quieto(w) and p.cuenta.get('por_avisar') == 5, 'Versiones otra vez')
-    revisar(len(datos.avisos) == n + 1 and datos.avisos[-1]['ok'] and datos.avisos[-1]['licencia_id'] == lucia['licencia_id']
+    apretar(w, w.panel.btn_avisar, 'avisar')
+    esperar(lambda: quieto(w) and len(datos.avisos) > n and p.cuenta.get('por_avisar') == 5
+            and not w._timer_fichas.isActive(), 'aviso enviado')
+    revisar(len(datos.avisos) == n + 1 and datos.avisos[-1]['ok'] and datos.avisos[-1]['licencia_id'] == lucia.cliente['licencia_id']
             and datos.avisos[-1]['version'] == '5.54' and datos.avisos[-1]['mensaje'].startswith('Exporta'),
-            '«Avisar» en la tabla: manda UN aviso de la 5.54 (con lo nuevo) a ese cliente')
-    lucia = next(c for c in w.modelo_ver.filas if c['cliente'] == 'Lucía Fernández')
-    revisar(w.modelo_ver.aviso(lucia)[0].startswith('Avisado') and p.btn_avisar.text().strip() == 'Avisar a los 5 que faltan…'
-            and w.aviso.texto.text() == 'Aviso enviado a lucia.fernandez@example.com.',
-            'después: su fila dice «Avisado», la tarjeta cuenta 5 y el mensaje dice a dónde se mandó')
-    revisar((w._fila_actual(w.tabla_ver) or {}).get('licencia_id') == lucia['licencia_id']
-            and w.panel.nombre.texto() == 'Lucía Fernández', 'el clic también la elige: su licencia queda en el panel')
-    menu = w._armar_menu_tabla(w.tabla_ver, lucia)
-    acciones = {a.text(): a for a in menu.actions() if a.text()}
-    revisar('Reenviar aviso de la 5.54…' in acciones, 'ya avisado: el clic derecho ofrece reenviarlo')
-    acciones['Reenviar aviso de la 5.54…'].trigger()
-    esperar(lambda: quieto(w) and len(datos.avisos) == n + 2, 'reenviar desde el menú')
-    revisar(datos.avisos[-1]['ok'] and w.preguntas[-1].startswith('¿Reenviar el aviso de la 5.54'), 'reenviar: forzar=true, con su pregunta')
+            'manda UN aviso de la 5.54 (con lo nuevo) a ese cliente')
+    lucia = next(f for f in w.grilla.fichas if f.cliente['cliente'] == 'Lucía Fernández')
+    revisar(lucia.estado[0].startswith('Avisado') and lucia.elegida and p.btn_avisar.text().strip() == 'Avisar a los 5 que faltan…'
+            and w.barra.botones['clientes'].contador == int(w.filtro_fichas.botones['necesitan'].text().split()[-1]),
+            'después: su ficha dice «Avisado» (y sigue elegida), la franja cuenta 5 y el contador de la isla también')
+    revisar(w.panel.btn_avisar.text().strip() == 'Reenviar aviso de la 5.54', 'ya avisado: el panel ofrece reenviarlo')
+    apretar(w, w.panel.btn_avisar, 'reenviar el aviso')
+    revisar(len(datos.avisos) == n + 2 and datos.avisos[-1]['ok'] and w.preguntas[-1].startswith('¿Reenviar el aviso de la 5.54'),
+            'reenviar: forzar=true, con su pregunta')
     paola = next(c for c in w.modelo_ver.filas if c['cliente'] == 'Paola Girón')
     w.mensajes.clear()
     w._avisar_cliente(paola)
     esperar(lambda: quieto(w), 'avisar a quien se dio de baja')
     revisar(w.mensajes and w.mensajes[-1][0] == 'No se mandó el aviso' and 'no recibir' in w.mensajes[-1][1],
             'si pidió no recibir avisos, lo explica')
-    # La acción de la tarjeta abre «Anunciar versión» (a los desactualizados)
+    # La acción de la franja abre «Anunciar versión» (a los desactualizados)
     abiertos = []
 
     class Dialogo:
@@ -2224,8 +2231,8 @@ def prueba_versiones():
 
     w.crear_anunciar = lambda: Dialogo()
     p.btn_avisar.click()
-    revisar(abiertos == [True], 'la acción de la tarjeta abre «Anunciar versión»')
-    # Los textos de la tarjeta en los demás casos
+    revisar(abiertos == [True], 'la acción de la franja abre «Anunciar versión»')
+    # Los textos de la franja en los demás casos
     al_dia = [dict(c, estado='al_dia', viejos=0) for c in w.modelo_ver.filas if c['licencia_estado'] == 'activa']
     p.poner(al_dia, '5.54')
     revisar('Todos tus clientes tienen la 5.54' in p.lbl_frase.text() and p.btn_avisar.text().strip() == 'Anunciar versión 5.54…'
@@ -2234,32 +2241,27 @@ def prueba_versiones():
     revisar('Todavía ningún cliente activó CineCaptions' in p.lbl_frase.text() and not p.barra.isVisible(),
             'sin equipos: dice qué va a pasar')
     p.poner(w.modelo_ver.filas, None, {'error': 'GitHub tardó demasiado en responder.'})
-    revisar('No se sabe cuál es la última versión' in p.lbl_frase.text() and 'GitHub' in p.lbl_detalle.text(),
+    revisar('No se sabe cuál es la última versión' in p.lbl_frase.text() and 'GitHub' in p.lbl_frase.toolTip(),
             'sin saber la última versión: lo dice y qué hacer')
     w._poner_bloques_versiones()
-    # Nada cortado ni encimado, a 1100 y a 1920 px
+    # Nada cortado ni encimado, a 1100 y a 1920 px: siempre en una línea
     for ancho, alto in ((1100, 720), (1920, 1040)):
         w.resize(ancho, alto)
         for _ in range(5):
             aplicacion().processEvents()
-        etiquetas = [l for l in p.findChildren(v.QLabel) if l.isVisibleTo(p) and l.wordWrap()]
         b = p.btn_avisar
-        texto_cabe = b.width() >= b.sizeHint().width()
-        aviso_visible = not w.tabla_ver.isColumnHidden(cv['aviso'])
-        revisar(all(l.height() >= l.heightForWidth(l.width()) for l in etiquetas) and texto_cabe and aviso_visible
-                and p.geometry().bottom() < w.tabla_ver.parentWidget().geometry().top(),
-                f'a {ancho} px: los textos de la tarjeta caben enteros, el botón también y la columna «Aviso» se ve')
-        revisar(p.medio.isVisible() == (ancho >= 1920) and p._columnas == (ancho >= 1920),
-                f'a {ancho} px: ' + ('las barras por versión en medio y la acción a la derecha' if ancho >= 1920
-                                     else 'la acción debajo, a todo lo ancho, sin las barras'))
+        revisar(b.width() >= b.sizeHint().width() and p.height() < 80 and not p.medio.isVisible()
+                and p.geometry().bottom() < w.scroll_fichas.geometry().top()
+                and p.lbl_frase.height() >= p.lbl_frase.heightForWidth(p.lbl_frase.width()),
+                f'a {ancho} px: la franja en una línea ({p.height()} px), con el botón y la frase enteros')
     w.close()
     srv.shutdown()
     srv, url = servidor(viejo=True)
     w = ventana(url, mostrar=True)
-    w.ir_a('versiones')
-    esperar(lambda: quieto(w), 'Versiones con el servidor anterior')
-    revisar(w.plan_versiones.lbl_detalle.text() == v.FALTA_SERVIDOR and not w.plan_versiones.btn_avisar.isVisible(),
-            'servidor anterior: la tarjeta dice que falta el servidor nuevo, sin el botón')
+    w.ir_a('clientes')
+    esperar(lambda: quieto(w), 'Clientes con el servidor anterior')
+    revisar(w.plan_versiones.lbl_frase.toolTip() == v.FALTA_SERVIDOR and not w.plan_versiones.btn_avisar.isVisible(),
+            'servidor anterior: la franja dice que falta el servidor nuevo, sin el botón')
     w.close()
     srv.shutdown()
 
@@ -2298,9 +2300,9 @@ def prueba_fichas():
     s = v.secciones_ficha(FICHA_CONTRATO)
     por = {x['titulo']: x for x in s}
     filas = {t: dict((f[0], f[1]) for f in x['filas']) for t, x in por.items()}
-    revisar([x['titulo'] for x in s] == ['Sistema', 'Procesador', 'Memoria', 'Tarjeta gráfica', 'Pantalla', 'Discos',
-                                         'DaVinci Resolve', 'Motores', 'Componentes', 'Revisión', 'Puesta al día'],
-            'la ficha del contrato: las secciones en el orden de siempre (sin «Otros datos»: todo se conoce)')
+    revisar([x['titulo'] for x in s] == ['Revisión', 'Puesta al día', 'Sistema', 'Procesador', 'Memoria', 'Tarjeta gráfica',
+                                         'Pantalla', 'Discos', 'DaVinci Resolve', 'Motores', 'Componentes'],
+            'la ficha del contrato: primero la revisión y la puesta al día, luego los datos (sin «Otros datos»: todo se conoce)')
     revisar(filas['Sistema'] == {'Sistema': 'Windows 11 Pro 24H2 · build 26100.2314 · x64', 'CineCaptions': '5.72 · idioma es'}
             and filas['Procesador'] == {'Modelo': 'AMD Ryzen 9 5900X 12-Core Processor', 'Hilos': '24', 'AVX2': 'Sí'}
             and filas['Memoria'] == {'Total': '32 GB', 'Libre': '13,9 GB (43 %)'},
@@ -2457,15 +2459,15 @@ def prueba_fichas():
     w.filtro_err.poner('todos')
     esperar(lambda: quieto(w) and w.proxy_err.rowCount() == 5, 'Errores, todos')
     mariana = act_de(datos, 'ESTUDIO-MARIANA')
-    fila = elegir_error(w, lambda x: x['equipo'] == mariana['equipo'] and x['titulo'].startswith('No se pudieron colocar'))
+    elegir_error(w, lambda x: x['equipo'] == mariana['equipo'] and x['titulo'].startswith('No se pudieron colocar'))
     pe = w.panel_error
     pe.btn_pestana['cliente'].click()
     fe = pe.ficha_equipo
     pares = {pe.ficha._grid.itemAtPosition(n, 0).widget().text(): pe.ficha._grid.itemAtPosition(n, 1).widget().text()
              for n in range(pe.ficha._grid.rowCount()) if pe.ficha._grid.itemAtPosition(n, 0)}
-    revisar(pe.pila.currentIndex() == 2 and fe.isVisibleTo(pe) and fe.titulos[:5] == ['Ficha del equipo', 'Sistema', 'Procesador',
-                                                                                         'Memoria', 'Tarjetas gráficas']
-            and 'Revisión' in fe.titulos and 'Otros datos' in fe.titulos and 'RTX 3060' in pares.get('Al fallar', ''),
+    revisar(pe.pila.currentIndex() == 2 and fe.isVisibleTo(pe) and fe.titulos[:5] == ['Ficha del equipo', 'Revisión', 'Puesta al día',
+                                                                                         'Sistema', 'Procesador']
+            and 'Tarjetas gráficas' in fe.titulos and fe.titulos[-1] == 'Otros datos' and 'RTX 3060' in pares.get('Al fallar', ''),
             '«Cliente y equipo»: la línea del momento del error («Al fallar») y debajo la ficha completa del equipo')
     revisar([p[:2] for p in fe.puntos] == [(v.PELIGRO, 'Falta'), (v.AVISO, 'Aviso'), (v.EXITO, 'Bien'), (v.EXITO, 'Bien')],
             'la revisión con su punto de color: lo que falta primero, después los avisos y lo que está bien')
@@ -2500,7 +2502,7 @@ def prueba_fichas():
     esperar(lambda: w.dialogo_ficha is not None and w.dialogo_ficha.isVisible(), 'la ficha del equipo')
     dlg = w.dialogo_ficha
     revisar(srv.acciones_recibidas[antes:] == ['equipo_ficha'] and dlg.titulo.text() == 'ESTUDIO-MARIANA'
-            and dlg.ficha.titulos[:3] == ['Sistema', 'Procesador', 'Memoria'] and len(dlg.ficha.puntos) == 4
+            and dlg.ficha.titulos[:3] == ['Revisión', 'Puesta al día', 'Sistema'] and len(dlg.ficha.puntos) == 4
             and dlg.width() == v.DialogoFicha.ANCHO and 360 <= dlg.height() <= 820
             and not w.panel._ocupado and w._acciones == 0,
             '«Ficha»: pide equipo_ficha y abre la ficha completa en su ventana (sin ocupar el panel)')
@@ -2720,7 +2722,7 @@ def prueba_dos_capturas():
     pe = w.panel_error
     cuadros = pe.cuadros_cap
     antes = len(srv.acciones_recibidas)
-    fila = elegir_error(w, lambda x: x['id'] == dos['id'])
+    elegir_error(w, lambda x: x['id'] == dos['id'])
     (caja_p, rot_p, mini_p, lin_p), (caja_v, rot_v, mini_v, lin_v) = cuadros['pantalla'], cuadros['ventana']
     revisar(srv.acciones_recibidas[antes:].count('error_captura') == 2 and pe.btn_pestana['captura'].isVisible()
             and pe.pila.currentIndex() == 0, 'las dos se piden (en una tarea de la cola) y se abre la pestaña «Captura»')
@@ -2890,7 +2892,7 @@ def prueba_isla():
             'la barra lateral se fue: el menú es la isla, flotando encima del contenido')
     revisar(list(isla.botones) == claves and [b.texto for b in isla.botones.values()] == [t for _c, _i, t in v.PAGINAS]
             and isla.btn_config.texto == 'Configuración' and all(b.isVisible() for b in isla.botones.values())
-            and isla.btn_config.isVisible(), 'los 7 ítems (Resumen … Errores, con Cupones) + Configuración')
+            and isla.btn_config.isVisible(), 'los 5 ítems (Resumen, Clientes, Ventas, Cupones, Errores) + Configuración')
     centro = abs(isla.geometry().center().x() - raiz.rect().center().x()) <= 1
     revisar(w.width() == 1440 and isla.nivel == 'expandida' and centro and isla.y() == v.IslaNav.ARRIBA
             and all(b.abierto and b.width() == round(b.ancho_abierto()) for b in isla.botones.values()),
@@ -2898,15 +2900,18 @@ def prueba_isla():
     revisar(en_la_isla(w), 'a 1440 px nada se sale ni tapa el título ni el subtítulo')
     revisar(w.lbl_version.text() == f'Versión {v.VERSION}' and w.lbl_version.isVisible(),
             'la versión de la app, que estaba abajo en la barra lateral, está en la barra de estado')
-    # Los contadores: Errores en rojo, Versiones en naranja, los demás neutros (como en la barra de antes)
-    b_err, b_ver = isla.botones['errores'], isla.botones['versiones']
-    revisar(b_err.contador == 3 and b_err.color_contador == v.PELIGRO and b_ver.contador == 9
+    # Los contadores: Errores en rojo, Clientes en naranja (2.14: los que necesitan algo por su versión), Cupones sin
+    esperar(lambda: isla.botones['clientes'].contador == 8, 'el contador de Clientes')
+    esperar_isla(w)
+    b_err, b_ver = isla.botones['errores'], isla.botones['clientes']
+    revisar(b_err.contador == 3 and b_err.color_contador == v.PELIGRO and b_ver.contador == 8
             and b_ver.color_contador == v.AVISO and isla.botones['ventas'].color_contador is None
-            and isla.botones['avisos'].contador is None, 'contadores: Errores rojo, Versiones naranja y Avisos sin contador')
+            and isla.botones['cupones'].contador is None,
+            f'contadores: Errores rojo, Clientes naranja ({b_ver.contador}) y Cupones sin contador')
     imagen = isla.grab().toImage()
     revisar(pixeles(imagen, b_err.geometry(), rojo) > 15 and pixeles(imagen, b_ver.geometry(), naranja) > 15
             and pixeles(imagen, isla.botones['ventas'].geometry(), rojo) == 0,
-            'y se dibujan así: el número de Errores en rojo y el de Versiones en naranja')
+            'y se dibujan así: el número de Errores en rojo y el de Clientes en naranja')
     # Un clic en cada página: la abre y la pastilla se DESLIZA (resorte) hasta quedar justo en el ítem
     for clave in claves[1:] + claves[:1]:
         b = isla.botones[clave]
@@ -2922,13 +2927,25 @@ def prueba_isla():
         revisar(w.pagina == clave and b.isChecked() and w.lbl_titulo.text() == v.TITULOS.get(clave, b.texto)
                 and min(desde, hasta) < a_medias < max(desde, hasta)
                 and abs(p.x() - b.x()) <= 1 and abs(p.width() - b.width()) <= 1 and p.height() == b.height(),
-                f'clic en «{b.texto}»: abre la página y la pastilla se desliza hasta quedar en el ítem')
+                f'clic en «{b.texto}»: abre la página y la pastilla se desliza hasta quedar en el ítem '
+                f'({w.pagina}, {w.lbl_titulo.text()}, {desde:.0f} < {a_medias:.0f} < {hasta:.0f}, {p.x():.0f}/{b.x()}, '
+                f'{p.width():.0f}/{b.width()})')
     # Lo demás que hacía la barra: Ctrl+1…6, el logo lleva al Resumen y la configuración abre su menú
     atajos = {a.shortcut().toString(): a for a in w.actions()}
-    atajos['Ctrl+3'].trigger()
+    atajos['Ctrl+2'].trigger()   # (2.14: 5 páginas; Clientes es la 2.ª)
     esperar_isla(w)
-    revisar(w.pagina == 'versiones' and abs(isla.rect_pastilla().x() - b_ver.x()) <= 1,
-            'Ctrl+3 abre Versiones y la pastilla va con ella')
+    revisar(w.pagina == 'clientes' and abs(isla.rect_pastilla().x() - b_ver.x()) <= 1 and 'Ctrl+6' not in atajos,
+            'Ctrl+2 abre Clientes y la pastilla va con ella (y solo hay Ctrl+1…5)')
+    # Las pestañas debajo del título: Gumroad y Avisos enviados abren su parte y la isla sigue en la página madre
+    for hija, madre in (('canjes', 'ventas'), ('avisos', 'clientes')):
+        QTest.mouseClick(w.btn_sub[hija], v.Qt.MouseButton.LeftButton)
+        esperar_isla(w)
+        b = isla.botones[madre]
+        revisar(w.pagina == hija and b.isChecked() and w.btn_sub[hija].isChecked() and w.sub_pestanas.isVisible()
+                and not w.lbl_sub.isVisible() and abs(isla.rect_pastilla().x() - b.x()) <= 1,
+                f'la pestaña «{w.btn_sub[hija].text()}» abre su parte; la isla sigue en «{b.texto}»')
+    w.ir_a('versiones')
+    revisar(w.pagina == 'clientes', 'quien pide la página Versiones de antes llega a Clientes')
     QTest.mouseClick(isla.logo, v.Qt.MouseButton.LeftButton)
     esperar_isla(w)
     revisar(w.pagina == 'resumen', 'el logo lleva al Resumen')
@@ -3235,7 +3252,14 @@ def prueba_crear_licencia():
 
     # El diálogo
     aplicacion()
-    d = v.DialogoLicencia(None)
+    d = v.DialogoLicencia(None, producto='cinecaptions')
+    revisar(list(d.programa.botones) == list(v.PRODUCTOS) and d.datos()['producto'] is None
+            and not any(b.isChecked() for b in d.programa.botones.values()) and d.btn_crear.text().strip() == 'Crear licencia'
+            and d._problema()[1] is d.programa.botones['cinecaptions'] and 'programa' in d._problema()[0],
+            'el programa: los 4 y NINGUNO elegido de entrada (aunque se vea CineCaptions); sin elegirlo no deja crear')
+    d.programa.botones['cineslide'].click()
+    revisar(d.datos()['producto'] == 'cineslide' and d.btn_crear.text().strip() == 'Crear licencia de CineSlide (CS-…)',
+            'al tocar CineSlide: el botón dice el programa y con qué empieza la clave')
     revisar(d.limite.text() == '2' and d.enviar.isChecked() and d._problema()[1] is d.correo, 'el diálogo: 2 equipos, con correo, pide el correo')
     d.correo.setText(' pepe@example.com ')
     d.nombre.setText('  Pepe   Pérez ')
@@ -3243,19 +3267,10 @@ def prueba_crear_licencia():
     revisar(d._problema()[1] is d.limite, 'con 0 computadoras no deja')
     d.limite.setText('4')
     d.enviar.setChecked(False)
+    d.elegir_programa('cinecaptions')
     revisar(d._problema() == (None, None) and d.datos() == {'producto': 'cinecaptions', 'correo': 'pepe@example.com',
                                                             'nombre': 'Pepe Pérez', 'limite': 4, 'nota': None,
                                                             'enviar_correo': False}, 'datos() del diálogo')
-    revisar([d.producto.itemData(i) for i in range(d.producto.count())] == list(v.PRODUCTOS)
-            and d.aviso_producto.isHidden() and d.btn_crear.text().strip() == 'Crear licencia de CineCaptions',
-            'el programa: los 4, de entrada el que se ve, sin aviso')
-    d.producto.setCurrentIndex(d.producto.findData('cineslide'))
-    revisar(d.datos()['producto'] == 'cineslide' and not d.aviso_producto.isHidden()
-            and 'CineSlide' in d.aviso_producto.text() and d.btn_crear.text().strip() == 'Crear licencia de CineSlide',
-            'otro programa: el botón lo nombra y avisa que no es el que se ve')
-    d.deleteLater()
-    d = v.DialogoLicencia(None, producto='reservas')
-    revisar(d.datos()['producto'] == 'reservas' and d.aviso_producto.isHidden(), 'abre con el programa que se está viendo')
     d.deleteLater()
 
     # La ventana: «Crear licencia» en Ventas

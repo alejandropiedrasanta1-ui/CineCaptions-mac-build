@@ -948,6 +948,15 @@ class Cancelada(Exception):
 
 
 FALTA_SERVIDOR = 'Esto necesita el servidor nuevo: falta subir pagos/admin.php.'
+PRODUCTO_ACTUAL = 'cinecaptions'   # (lo pone la ventana: el producto que se ve)
+
+
+def falta_servidor():
+    """Lo que se dice cuando el servidor no conoce una acción. 2.14: con Tráiler, CineSlide o Reservas no hay que «subir
+    pagos/admin.php» (esos servidores simplemente no tienen todo lo de CineCaptions): se dice eso, sin mandar a subir nada."""
+    if PRODUCTO_ACTUAL == 'cinecaptions':
+        return FALTA_SERVIDOR
+    return f'El servidor de {PRODUCTOS[PRODUCTO_ACTUAL][0]} todavía no tiene esto.'
 
 
 def mensaje_de(error):
@@ -2081,6 +2090,10 @@ QLabel#soloLectura { color: @VIOLETA_CLARO; background: rgba(124, 77, 255, 26); 
                      border-radius: 8px; padding: 0 7px; font-size: 11px; font-weight: 600; }
 
 QLabel#paginaSub { color: @TEXTO_TENUE; font-size: 13px; }
+QPushButton#subpestana { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    padding: 0 0 2px 0; color: @TEXTO_TENUE; font-size: 13px; font-weight: 600; }
+QPushButton#subpestana:hover { color: @TEXTO_SUAVE; }
+QPushButton#subpestana:checked { color: @TEXTO; border-bottom-color: @ROSA; }
 QLabel#numeroGrande { font-size: 28px; font-weight: 600; background: transparent; }
 QLabel#cifra { font-size: 17px; font-weight: 600; background: transparent; }
 
@@ -2246,8 +2259,50 @@ def etiqueta(texto='', nombre=None, plano=True, espaciado=False, seleccionable=F
     return lbl
 
 
-def boton(texto, nombre_icono=None, tipo=None, chico=False, color_icono=None):
-    b = QPushButton((' ' + texto) if nombre_icono else texto)   # un espacio entre el ícono y el texto
+class BotonPlegable(QPushButton):
+    """Un botón con ícono que, si en su barra no le alcanza el ancho, se queda solo con el ícono (el nombre pasa al
+    tooltip). Pide el ancho de con texto, pero se deja achicar hasta el del ícono: así, en una ventana angosta, los
+    filtros de al lado no salen cortados («Hoy · 7 días · 30 días · Todo» en Ventas, a 1100 px)."""
+
+    def __init__(self, texto):
+        super().__init__(texto)
+        self._texto = texto
+        self._ayuda = ''
+        self._hint = None
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName(texto.strip())
+
+    def setToolTip(self, texto):
+        self._ayuda = texto
+        self._poner_ayuda()
+
+    def _poner_ayuda(self):
+        nombre = self._texto.strip()
+        plegado = self.text() != self._texto
+        super().setToolTip(f'{nombre}: {self._ayuda}' if plegado and self._ayuda else (nombre if plegado else self._ayuda))
+
+    def sizeHint(self):
+        if self.text() == self._texto or self._hint is None:
+            self._hint = super().sizeHint()
+        return self._hint
+
+    def minimumSizeHint(self):
+        hint = self.sizeHint()
+        solo_icono = hint.width() - self.fontMetrics().horizontalAdvance(self._texto)
+        return QSize(max(solo_icono, hint.height()), hint.height())
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        texto = self._texto if self.width() >= self.sizeHint().width() else ''
+        if texto != self.text():
+            self.setText(texto)
+            self._poner_ayuda()
+
+
+def boton(texto, nombre_icono=None, tipo=None, chico=False, color_icono=None, plegable=False):
+    """plegable: en una barra angosta se queda solo con el ícono (BotonPlegable; necesita nombre_icono)."""
+    texto = (' ' + texto) if nombre_icono else texto   # un espacio entre el ícono y el texto
+    b = BotonPlegable(texto) if plegable and nombre_icono else QPushButton(texto)
     if tipo:
         b.setProperty('tipo', tipo)
     if chico:
@@ -4125,7 +4180,7 @@ class BloqueVersiones(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 16, 20, 16)   # (como las demás tarjetas)
         lay.setSpacing(12)
-        self.btn_ver = boton('Ver equipos', 'derecha', tipo='enlace')
+        self.btn_ver = boton('Ver clientes', 'derecha', tipo='enlace')
         self.btn_ver.setLayoutDirection(Qt.LayoutDirection.RightToLeft)   # la flecha a la derecha del texto
         self.btn_ver.clicked.connect(self.ver)
         self.btn_ver.setVisible(con_enlace)
@@ -4199,7 +4254,7 @@ class BloqueVersiones(QFrame):
         return caja
 
     def _armar_angosta(self, lay, heroe):
-        lay.addWidget(self._titulo('VERSIONES', self.btn_ver))   # (corto: cabe con «Ver equipos»)
+        lay.addWidget(self._titulo('VERSIONES', self.btn_ver))   # (corto: cabe con «Ver clientes»)
         lay.addLayout(heroe)
         for w in (self.barra, self.leyenda, self.lbl_activos):
             lay.addWidget(w)
@@ -4370,10 +4425,13 @@ class PlanVersiones(QFrame):
     ANCHO_COLUMNAS = 700    # con la tarjeta más angosta que esto, la acción va debajo
     ANCHO_GRAFICA = 1060    # y con una más ancha, en medio caben los equipos de cada versión
 
-    def __init__(self):
+    def __init__(self, compacta=False):
         super().__init__()
         self.setObjectName('tarjeta')
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        # 2.14: compacta (arriba de Clientes): UNA línea, la frase y el botón; el detalle, en el globito de la frase
+        self.compacta = compacta
+        self._sin_datos = False
         self.cuenta = {}           # lo último que se mostró (clientes, desactualizado, avisados, por_avisar...)
         self._columnas = None
         self._con_grafica = False
@@ -4440,8 +4498,28 @@ class PlanVersiones(QFrame):
         self._caja.addWidget(self.medio)
         self._caja.addWidget(self.raya_accion)
         self._caja.addWidget(self.derecha)
+        if compacta:
+            lay.setContentsMargins(18, 10, 10, 10)
+            self.lbl_frase.setFont(fuente(14, QFont.Weight.DemiBold))
+            self.btn_avisar.setMinimumHeight(34)
+            for i in range(izq.count()):   # (sin los espacios de la tarjeta grande: la frase, centrada en su línea)
+                if izq.itemAt(i).spacerItem():
+                    izq.itemAt(i).spacerItem().changeSize(0, 0)
+            izq.invalidate()
         self._acomodar(1200)
         self.cargando()
+
+    def _compactar(self):
+        """En la compacta solo quedan la frase y el botón (lo demás, en los globitos)."""
+        if not self.compacta:
+            return
+        for w in (self.lbl_titulo, self.lbl_detalle, self.barra, self.lbl_leyenda, self.medio, self.raya_medio,
+                  self.raya_accion, self.lbl_accion):
+            w.hide()
+        detalle = self.lbl_detalle.text().strip()
+        self.lbl_frase.setToolTip(detalle)
+        self.btn_avisar.setToolTip(self.lbl_accion.text())
+        self.derecha.setVisible(not self._sin_datos and (self.btn_avisar.isEnabled() or not self.cuenta))
 
     # --- Cómo se acomoda según el ancho
     def resizeEvent(self, evento):
@@ -4449,7 +4527,7 @@ class PlanVersiones(QFrame):
         self._acomodar(evento.size().width())
 
     def _acomodar(self, ancho):
-        columnas = ancho >= self.ANCHO_COLUMNAS
+        columnas = ancho >= self.ANCHO_COLUMNAS or self.compacta
         if columnas != self._columnas:
             self._columnas = columnas
             self._caja.setDirection(QBoxLayout.Direction.LeftToRight if columnas else QBoxLayout.Direction.TopToBottom)
@@ -4461,7 +4539,11 @@ class PlanVersiones(QFrame):
             self._der.setAlignment(self.btn_avisar, Qt.AlignmentFlag.AlignTop if columnas else Qt.AlignmentFlag.AlignVCenter)
             self.lbl_accion.setAlignment(Qt.AlignmentFlag.AlignLeft | (Qt.AlignmentFlag.AlignTop if columnas
                                                                        else Qt.AlignmentFlag.AlignVCenter))
-            if columnas:
+            if columnas and self.compacta:
+                self.derecha.setMinimumWidth(0)
+                self._der.setAlignment(self.btn_avisar, Qt.AlignmentFlag.AlignVCenter)
+                self._caja.setAlignment(self.izquierda, Qt.AlignmentFlag.AlignVCenter)
+            elif columnas:
                 self.derecha.setFixedWidth(250)
             else:
                 self.derecha.setMinimumWidth(0)
@@ -4470,14 +4552,16 @@ class PlanVersiones(QFrame):
         self._mostrar_grafica()
 
     def _mostrar_grafica(self):
-        ver = self._con_grafica and self._columnas and bool(self.grafica.filas)
+        ver = self._con_grafica and self._columnas and bool(self.grafica.filas) and not self.compacta
         self.medio.setVisible(ver)
         self.raya_medio.setVisible(ver)
+        self._compactar()
 
     # --- Estados
     def cargando(self):
         """Mientras llegan los equipos: todo en su lugar (la tarjeta no cambia de alto al llegar los datos)."""
         self.cuenta = {}
+        self._sin_datos = False
         self.lbl_titulo.setText('VERSIONES')
         self._frase('Cargando…', TEXTO_TENUE)
         self.lbl_detalle.setText(' ')
@@ -4488,10 +4572,12 @@ class PlanVersiones(QFrame):
         self.grafica.vaciar('Cargando…')
         self._poner_accion(None, '', False)
         self.derecha.show()
+        self._compactar()
 
     def sin_datos(self, texto):
         """Sin datos de versiones (por ejemplo, el servidor publicado todavía es el anterior)."""
         self.cuenta = {}
+        self._sin_datos = True
         self.lbl_titulo.setText('VERSIONES')
         self._frase('Todavía no se pueden ver las versiones', TEXTO_SUAVE)
         self.lbl_detalle.setText(texto)
@@ -4506,6 +4592,7 @@ class PlanVersiones(QFrame):
         """clientes: los de agrupar_versiones (todos: aquí se cuentan los de licencia activa); ultima: la última versión;
         info: lo de version_actual (la fecha en que se publicó); por_version: los equipos de cada versión."""
         info = info or {}
+        self._sin_datos = False
         ultima = texto_version(ultima) or texto_version(info.get('version'))
         activos = [c for c in clientes if c.get('licencia_estado') == 'activa']
         n = {k: sum(1 for c in activos if c['estado'] == k) for k in ('al_dia', 'desactualizado', 'sin_datos', 'desconocido')}
@@ -4534,8 +4621,16 @@ class PlanVersiones(QFrame):
             self._poner_accion(anunciar, '', True, primario=False)
         elif viejos:
             cuantos = len(viejos)
+            # (en la franja compacta el detalle va al globito: aquí, en gris, por qué el botón dice menos que la frase)
+            extra = []
+            if self.compacta and avisados:
+                extra.append(plural(len(avisados), 'ya avisado', 'ya avisados'))
+            if self.compacta and sin_correo:
+                extra.append(plural(len(sin_correo), 'sin correo', 'sin correo'))
+            cola = (f'<span style="color:{TEXTO_SUAVE}; font-weight:400"> · {html.escape(" · ".join(extra))}</span>'
+                    if extra else '')
             self._frase(f'<span style="color:{AVISO}">{html.escape(plural(cuantos, "cliente", "clientes"))}</span> todavía '
-                        f'no {"tiene" if cuantos == 1 else "tienen"} la {ultima}')
+                        f'no {"tiene" if cuantos == 1 else "tienen"} la {ultima}{cola}')
             partes = [f"{'Usa' if cuantos == 1 else 'Usan'} una versión anterior en "
                       f"{plural(equipos_viejos, 'equipo', 'equipos')}."]
             if avisados and not por_avisar and not sin_correo:
@@ -4799,6 +4894,243 @@ class ListaRecientes(QFrame):
             self.vacio.poner('')
 
 
+# ---------------------------------------------------------------- Página Clientes: una ficha por cliente (2.14)
+# 2.14 (propuesta 4 «Fichas de clientes», elegida por el dueño): en vez de una tabla, cada cliente es una ficha con un
+# color que dice cómo está (verde al día, naranja versión vieja, rojo errores sin ver). Los datos son los de Versiones
+# (agrupar_versiones) y, si llegaron, los de Errores; al elegir una, su licencia sale en el panel de la derecha.
+FILTROS_FICHAS = [('Todos', 'todos'), ('Necesitan algo', 'necesitan'), ('Al día', 'al_dia'), ('Bloqueadas', 'bloqueadas')]
+AVATARES = [(VIOLETA, ROSA), ('#0ea5a4', '#2563eb'), ('#f59e0b', ROSA), ('#22c55e', '#0ea5a4')]
+
+
+def iniciales(texto):
+    """Las dos letras del círculo de la ficha: «Carlos Andrés Pérez» → «CP», «lucia.fernandez@…» → «LF»."""
+    texto = (texto or '').split('@')[0]
+    partes = [p for p in re.split(r'[\s._\-+]+', texto) if p and p[0].isalnum()]
+    if not partes:
+        return '?'
+    if len(partes) == 1:
+        return partes[0][:2].upper()
+    return (partes[0][0] + partes[-1][0]).upper()
+
+
+def estado_ficha(c, ultima, sin_ver=0, enviando=False):
+    """Cómo está un cliente (una fila de agrupar_versiones), en palabras: (texto de la pastilla, color, ¿necesita algo?,
+    la frase que lo explica). Lo que pide una acción va primero: errores sin ver y versión vieja sin avisar."""
+    ultima_t, version = texto_version(ultima), texto_version(c.get('version'))
+    if c.get('licencia_estado') != 'activa':
+        return ('Bloqueada', TEXTO_TENUE, False, 'La licencia está bloqueada: el programa no funciona en sus equipos.')
+    if sin_ver:
+        return (plural(sin_ver, 'error sin ver', 'errores sin ver'), PELIGRO, True,
+                f"Le salió {plural(sin_ver, 'un error que no has visto', 'errores que no has visto')}: están en Errores.")
+    estado = c.get('estado')
+    if estado == 'desactualizado':
+        if enviando:
+            return ('Enviando aviso…', VIOLETA_CLARO, False, 'Mandando el aviso por correo…')
+        if avisado_de(c, ultima_t):
+            return (f"Avisado {fecha_dia_corta(c.get('aviso_fecha'))}", VIOLETA_CLARO, False,
+                    f"Tiene la {version} y ya le avisaste de la {ultima_t} {fecha_frase(c.get('aviso_fecha'))}.")
+        if not c.get('correo'):
+            return ('Sin correo', AVISO, True, f'Tiene la {version}, pero su licencia no tiene un correo para avisarle.')
+        return ('Versión vieja', AVISO, True, f'Tiene la {version} y ya salió la {ultima_t}: avísale para que actualice.'
+                if ultima_t else f'Tiene la {version}, una versión vieja.')
+    if estado == 'al_dia':
+        return ('Al día', EXITO, False, f'Tiene la {version}, la más nueva.' if version else 'Tiene la versión más nueva.')
+    if estado == 'sin_datos':
+        return ('Sin datos', TEXTO_SUAVE, False, 'Todavía no se sabe qué versión tiene.')
+    return ('Sin comparar', TEXTO_SUAVE, False, 'No se sabe cuál es la última versión publicada.')
+
+
+class FichaCliente(QAbstractButton):
+    """Un cliente en la página Clientes: su círculo con iniciales, nombre y correo, la pastilla de color de cómo está y, a
+    la derecha, sus equipos y su versión. Con un clic (o Tab y espacio) su licencia sale en el panel."""
+    ALTO = 104
+
+    def __init__(self, cliente, estado):
+        super().__init__()
+        self.cliente, self.estado = cliente, estado
+        self.elegida, self._encima = False, False
+        self.nombre = cliente.get('cliente') or cliente.get('correo') or f"Licencia #{cliente.get('licencia_id')}"
+        self._iniciales = iniciales(cliente.get('cliente') or cliente.get('correo'))
+        llave = str(cliente.get('correo') or cliente.get('licencia_id') or '')
+        self._colores = AVATARES[sum(map(ord, llave)) % len(AVATARES)]
+        equipos = plural(cliente.get('equipos') or 0, 'equipo', 'equipos')
+        version = texto_version(cliente.get('version'))
+        self.detalle = f'{equipos} · {version}' if version else equipos
+        self.setFixedHeight(self.ALTO)
+        self.setMinimumWidth(GrillaFichas.ANCHO_MIN)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        partes = [x for x in (cliente.get('cliente'), cliente.get('correo'), cliente.get('clave')) if x]
+        self.setToolTip('\n'.join(partes + ['', estado[3]]))
+        self.setAccessibleName(f'{self.nombre}: {estado[0]}')
+
+    def poner_elegida(self, si):
+        if si != self.elegida:
+            self.elegida = si
+            self.update()
+
+    def enterEvent(self, evento):
+        self._encima = True
+        self.update()
+        super().enterEvent(evento)
+
+    def leaveEvent(self, evento):
+        self._encima = False
+        self.update()
+        super().leaveEvent(evento)
+
+    def paintEvent(self, _evento):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        encima = self._encima or self.isDown()
+        fondo = ELEGIDA if self.elegida else (ENCIMA if encima else SUPERFICIE)
+        borde = ELEGIDA_BORDE if self.elegida else (BORDE_FUERTE if encima else BORDE)
+        p.setPen(QPen(QColor(VIOLETA) if self.hasFocus() else QColor(borde), 1.2 if self.hasFocus() else 1))
+        p.setBrush(QColor(fondo))
+        p.drawRoundedRect(r, RADIO, RADIO)
+        if self.estado[0] == 'Bloqueada':
+            p.setOpacity(0.55)   # (bloqueada: la ficha entera más apagada)
+        ancho = r.width()
+        # El círculo con las iniciales
+        circulo = QRectF(16, 16, 40, 40)
+        g = QLinearGradient(circulo.topLeft(), circulo.bottomRight())
+        g.setColorAt(0, QColor(self._colores[0]))
+        g.setColorAt(1, QColor(self._colores[1]))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(circulo)
+        p.setFont(fuente(13, QFont.Weight.Bold))
+        p.setPen(QColor('#ffffff'))
+        p.drawText(circulo, Qt.AlignmentFlag.AlignCenter, self._iniciales)
+        # Nombre y correo
+        x, w = 68.0, ancho - 68 - 16
+        f1, f2 = fuente(14, QFont.Weight.DemiBold), fuente(12)
+        p.setFont(f1)
+        p.setPen(QColor(TEXTO))
+        p.drawText(QRectF(x, 15, w, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   QFontMetrics(f1).elidedText(self.nombre, Qt.TextElideMode.ElideRight, int(w)))
+        correo = self.cliente.get('correo') if self.cliente.get('cliente') else self.cliente.get('clave')
+        if correo:
+            p.setFont(f2)
+            p.setPen(QColor(TEXTO_TENUE))
+            p.drawText(QRectF(x, 37, w, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       QFontMetrics(f2).elidedText(correo, Qt.TextElideMode.ElideRight, int(w)))
+        # La pastilla de cómo está (abajo a la izquierda) y sus equipos y versión (abajo a la derecha)
+        texto, color = self.estado[0], QColor(self.estado[1])
+        fp = fuente(12, QFont.Weight.DemiBold)
+        pastilla = QRectF(16, r.height() - 16 - 24, 31 + QFontMetrics(fp).horizontalAdvance(texto), 24)
+        relleno, linea = QColor(color), QColor(color)
+        relleno.setAlpha(PASTILLA_FONDO)
+        linea.setAlpha(PASTILLA_BORDE)
+        p.setPen(QPen(linea, 1))
+        p.setBrush(relleno)
+        p.drawRoundedRect(pastilla, 12, 12)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawEllipse(QPointF(pastilla.left() + 12, pastilla.center().y()), 3, 3)
+        p.setFont(fp)
+        p.setPen(color)
+        p.drawText(pastilla.adjusted(21, 0, -8, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, texto)
+        libre = ancho - 16 - (pastilla.right() + 12)
+        if libre > 24:
+            p.setFont(f2)
+            p.setPen(QColor(TEXTO_TENUE))
+            p.drawText(QRectF(pastilla.right() + 12, pastilla.top(), libre, pastilla.height()),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       QFontMetrics(f2).elidedText(self.detalle, Qt.TextElideMode.ElideRight, int(libre)))
+
+
+class GrillaFichas(QWidget):
+    """Las fichas de la página Clientes en columnas (tantas como quepan, de ANCHO_MIN como mínimo), de arriba abajo.
+    Sin fichas, el mensaje en el centro. Recuerda la elegida (por licencia) aunque lleguen fichas nuevas."""
+    elegida = Signal(dict)
+    ANCHO_MIN, SEP = 264, 12
+
+    def __init__(self):
+        super().__init__()
+        self.fichas, self.lid, self.mensaje = [], None, 'Cargando clientes…'
+        self._columnas, self._firma = 0, None
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 2, 2)
+        self.grid.setSpacing(self.SEP)
+        self.vacio = VacioLista('usuario')
+        self.vacio.setMinimumHeight(280)
+        # (de ancho, el que le dé el scroll: con 3 columnas puestas su mínimo no la dejaba angostarse al achicar la ventana
+        # estando en otra página, y la tercera columna quedaba cortada)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._acomodar(forzar=True)
+
+    def poner(self, lista, mensaje):
+        """lista: [(cliente, estado_ficha)] en el orden en que se ven. Si nada cambió, no se rearma (sin parpadeo)."""
+        firma = (mensaje, tuple((c.get('licencia_id'), e[:2], c.get('cliente'), c.get('correo'), c.get('equipos'),
+                                 c.get('version')) for c, e in lista))
+        if firma == self._firma:
+            for f, (c, _e) in zip(self.fichas, lista):
+                f.cliente = c   # (los datos nuevos, para el panel)
+            return
+        self._firma, self.mensaje = firma, mensaje
+        for f in self.fichas:
+            f.hide()
+            f.deleteLater()
+        self.fichas = []
+        for c, e in lista:
+            f = FichaCliente(c, e)
+            f.poner_elegida(c.get('licencia_id') == self.lid)
+            f.clicked.connect(lambda _c=False, ficha=f: self._clic(ficha))
+            self.fichas.append(f)
+        self._acomodar(forzar=True)
+
+    def _clic(self, ficha):
+        self.elegir(ficha.cliente.get('licencia_id'))
+        self.elegida.emit(ficha.cliente)
+
+    def elegir(self, lid):
+        self.lid = lid
+        for f in self.fichas:
+            f.poner_elegida(lid is not None and f.cliente.get('licencia_id') == lid)
+
+    def fila_elegida(self):
+        return next((f.cliente for f in self.fichas if self.lid is not None and f.cliente.get('licencia_id') == self.lid),
+                    None)
+
+    def asegurar_visible(self, lid, scroll):
+        """Deja a la vista la ficha de esa licencia (cuando se abre desde otro lugar)."""
+        ficha = next((f for f in self.fichas if f.cliente.get('licencia_id') == lid), None)
+        if ficha is not None:
+            scroll.ensureWidgetVisible(ficha, 0, 12)
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        self._acomodar()
+
+    def _acomodar(self, forzar=False):
+        columnas = max(1, (self.width() + self.SEP) // (self.ANCHO_MIN + self.SEP))
+        if columnas == self._columnas and not forzar:
+            return
+        antes = max(self._columnas, self.grid.columnCount())
+        self._columnas = columnas
+        while self.grid.count():
+            self.grid.takeAt(0)
+        for c in range(max(antes, columnas)):
+            self.grid.setColumnStretch(c, 1 if c < columnas else 0)
+        for r in range(self.grid.rowCount()):
+            self.grid.setRowStretch(r, 0)
+        if self.fichas:
+            self.vacio.hide()
+            for i, f in enumerate(self.fichas):
+                self.grid.addWidget(f, i // columnas, i % columnas)
+                f.show()
+            self.grid.setRowStretch(math.ceil(len(self.fichas) / columnas), 1)   # (las fichas, arriba)
+        else:
+            self.grid.addWidget(self.vacio, 0, 0, 1, columnas)
+            self.vacio.poner(self.mensaje)
+            self.vacio.show()
+            self.grid.setRowStretch(0, 1)
+
+
 # ---------------------------------------------------------------- Modelos de las tablas
 
 def orden_version(texto):
@@ -4964,7 +5296,7 @@ class ModeloBase(QAbstractTableModel):
 
     def _version_ayuda(self, f):
         if not self.con_versiones:
-            return FALTA_SERVIDOR
+            return falta_servidor()
         estado = estado_fila_version(f, self.ultima)
         if estado is None:
             return 'Ningún equipo activado todavía.'
@@ -6673,9 +7005,9 @@ class DialogoCupon(QDialog):
 
 
 class DialogoLicencia(QDialog):
-    """«Crear licencia»: una licencia regalada, sin pasar por Recurrente ni por un cupón. Pide el correo (obligatorio: ahí
-    llega la clave), el nombre, cuántas computadoras, una nota (solo la ve el dueño) y si se le manda la clave por correo
-    ahora. datos() da todo como lo pide licencia_crear."""
+    """«Crear licencia»: una licencia regalada, sin pasar por Recurrente ni por un cupón. Pide el programa (sin elegir de
+    entrada: cada uno tiene sus claves), el correo (obligatorio: ahí llega la clave), el nombre, cuántas computadoras y si
+    se le manda la clave por correo. datos() da todo como lo pide licencia_crear."""
 
     def __init__(self, parent, limite=EQUIPOS_REGALO, producto='cinecaptions'):
         super().__init__(parent)
@@ -6685,29 +7017,26 @@ class DialogoLicencia(QDialog):
         lay = QVBoxLayout(self)
         margenes_dialogo(lay)
         cabeza_dialogo(lay, 'llave', 'Crear una licencia')
-        texto = etiqueta('Para regalar una licencia sin que pague. Sale en Ventas de ese programa como una venta de $0 y se '
-                         'maneja como cualquier otra: bloquear, liberar equipos, reenviar la clave…', 'suave')
+        texto = etiqueta('Una licencia de regalo: sale en Ventas como una venta de $0.', 'suave')
         texto.setWordWrap(True)
         lay.addWidget(texto)
         lay.addSpacing(4)
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(12)
-        # El programa de la licencia (de entrada, el que se está viendo): cada uno tiene su servidor y sus claves
-        self.producto = QComboBox()
-        for clave_p, (nombre_p, _api) in PRODUCTOS.items():
-            self.producto.addItem(f"{nombre_p}  ·  claves {PREFIJOS_CLAVE.get(clave_p, '')}…", clave_p)
-        self.producto.setCurrentIndex(max(0, self.producto.findData(producto)))
-        self.producto.setMinimumHeight(36)
-        self.producto.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.producto.currentIndexChanged.connect(lambda _i: self._poner_producto())
-        self._actual = producto
-        self.aviso_producto = etiqueta('', 'suave')
-        self.aviso_producto.setWordWrap(True)
-        self.aviso_producto.setStyleSheet(f'color: {AVISO};')
+        # 2.14 (al dueño le salió una clave CC- queriendo una de CineSlide: el programa venía elegido con el que se estaba
+        # viendo): ninguno viene elegido; hay que tocar el programa, y el botón dice cuál y con qué empieza la clave.
+        self.programa = Segmentos([(PRODUCTOS[p][0], p) for p in PRODUCTOS])
+        grupo = next(iter(self.programa.botones.values())).group()
+        grupo.setExclusive(False)
+        for p, b in self.programa.botones.items():
+            b.setChecked(False)
+            b.setToolTip(f"Sus claves empiezan con {PREFIJOS_CLAVE.get(p, '')}")
+        grupo.setExclusive(True)
+        self.programa.valor = None
+        self.programa.cambiado.connect(lambda _v: self._poner_producto())
         grid.addWidget(etiqueta('Programa', 'suave'), 0, 0)
-        grid.addWidget(self.producto, 0, 1)
-        grid.addWidget(self.aviso_producto, 1, 1)
+        grid.addWidget(self.programa, 0, 1, Qt.AlignmentFlag.AlignLeft)
         self.nombre = QLineEdit()
         self.nombre.setMaxLength(MAX_NOMBRE)
         self.nombre.setPlaceholderText('Nombre de la persona')
@@ -6721,25 +7050,22 @@ class DialogoLicencia(QDialog):
         caja = QHBoxLayout()
         caja.setSpacing(10)
         caja.addWidget(self.limite)
-        caja.addWidget(etiqueta(f'computadoras (de {LIMITE_EQUIPOS[0]} a {LIMITE_EQUIPOS[1]})', 'suave'), 1)
-        self.nota = QLineEdit()
-        self.nota.setMaxLength(MAX_TEXTO)
-        self.nota.setPlaceholderText('Por qué se la diste (solo la ves tú)')
-        for n, (titulo, campo) in enumerate((('Nombre', self.nombre), ('Correo', self.correo), ('Equipos', caja),
-                                             ('Nota', self.nota)), start=2):
+        caja.addWidget(etiqueta('computadoras', 'suave'), 1)
+        for n, (titulo, campo) in enumerate((('Correo', self.correo), ('Nombre', self.nombre), ('Equipos', caja)), start=1):
             grid.addWidget(etiqueta(titulo, 'suave'), n, 0)
             if isinstance(campo, QHBoxLayout):
                 grid.addLayout(campo, n, 1)
             else:
                 grid.addWidget(campo, n, 1)
-        self.enviar = QCheckBox('Mandarle la clave por correo ahora')
+        self.enviar = QCheckBox('Mandarle la clave por correo')
         self.enviar.setChecked(True)
-        grid.addWidget(self.enviar, 6, 1)
+        grid.addWidget(self.enviar, 4, 1)
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
-        for campo in (self.nombre, self.correo, self.limite, self.nota):
+        for campo in (self.nombre, self.correo, self.limite):
             campo.setMinimumHeight(36)
-            campo.textChanged.connect(lambda _t: self.error.hide())
+            campo.textChanged.connect(lambda _t: self._ocultar_error())
+        self.programa.cambiado.connect(lambda _v: self._ocultar_error())
         self.error = etiqueta('', 'error')
         self.error.setWordWrap(True)
         self.error.hide()
@@ -6752,26 +7078,36 @@ class DialogoLicencia(QDialog):
         crear.clicked.connect(self.accept)
         lay.addLayout(fila_botones(cancelar, crear))
         self._poner_producto()
-        self.correo.setFocus()
+        self.setMinimumWidth(max(540, self.programa.sizeHint().width() + 150))
+
+    def _ocultar_error(self):
+        """Quita el aviso y el diálogo vuelve a su alto (si no, queda el hueco repartido entre las filas)."""
+        if self.error.isVisible():
+            self.error.hide()
+            QTimer.singleShot(0, lambda: self.resize(self.width(), self.minimumSizeHint().height()))
 
     def _poner_producto(self):
-        """El botón dice para qué programa es; si no es el que se está viendo, un aviso para no equivocarse."""
-        p = self.producto.currentData()
-        nombre = PRODUCTOS.get(p, ('', ''))[0]
-        self.btn_crear.setText(f' Crear licencia de {nombre}')
-        self.aviso_producto.setText(f'Ojo: ahora estás viendo {PRODUCTOS[self._actual][0]}. Esta licencia será de '
-                                    f'{nombre} y saldrá en sus ventas.' if p != self._actual and self._actual in PRODUCTOS
-                                    else '')
-        self.aviso_producto.setVisible(bool(self.aviso_producto.text()))
+        """El botón dice para qué programa es y con qué empieza su clave (sin programa elegido, solo «Crear licencia»)."""
+        p = self.programa.valor
+        if p in PRODUCTOS:
+            self.btn_crear.setText(f' Crear licencia de {PRODUCTOS[p][0]} ({PREFIJOS_CLAVE.get(p, "")}…)')
+        else:
+            self.btn_crear.setText(' Crear licencia')
+
+    def elegir_programa(self, producto):
+        self.programa.poner(producto)
 
     def datos(self):
-        return {'producto': self.producto.currentData(),
+        return {'producto': self.programa.valor,
                 'correo': self.correo.text().strip(), 'nombre': ' '.join(self.nombre.text().split()) or None,
                 'limite': entero_o_nada(self.limite.text().strip()),
-                'nota': self.nota.text().strip() or None, 'enviar_correo': self.enviar.isChecked()}
+                'nota': None, 'enviar_correo': self.enviar.isChecked()}
 
     def _problema(self):
         d = self.datos()
+        if d['producto'] not in PRODUCTOS:
+            return ('Elige de qué programa es: cada uno tiene sus propias claves (una de CineCaptions no sirve en '
+                    'CineSlide).'), next(iter(self.programa.botones.values()))
         if not correo_valido(d['correo']):
             return 'Escribe un correo válido, por ejemplo nombre@gmail.com: ahí le llega la clave.', self.correo
         if d['limite'] is None or not LIMITE_EQUIPOS[0] <= d['limite'] <= LIMITE_EQUIPOS[1]:
@@ -6829,9 +7165,9 @@ class DialogoAnunciar(QDialog):
         self.titulo = cabeza_dialogo(lay, 'megafono', 'Anunciar una versión nueva')
         # (2026-11-17, el dueño: «lanzo avisos… y no les cae en las computadoras»: este aviso es SOLO el correo; en las
         # computadoras avisa el propio CineCaptions, que lee el version.json de GitHub al publicar con Publicar_Version.ps1)
-        texto = etiqueta('A cada cliente le llega un correo con lo nuevo y un botón para descargarla en su sistema. En sus '
-                         'computadoras avisa CineCaptions por su cuenta desde que publicas la versión; este correo es para '
-                         'quien no lo ha abierto. Los que pidieron no recibir estos avisos no lo reciben.', 'suave')
+        # (CineCaptions ya avisa solo al abrirse; el correo es para quien no lo ha abierto. Los de baja no lo reciben.)
+        texto = etiqueta('Un correo con lo nuevo y el botón para descargarla, para quien todavía no abre CineCaptions '
+                         '(al abrirlo, el programa ya le avisa solo).', 'suave')
         texto.setWordWrap(True)
         lay.addWidget(texto)
         lay.addSpacing(4)
@@ -6912,11 +7248,38 @@ class DialogoAnunciar(QDialog):
         self.btn_mandar.setEnabled(False)
         self.btn_mandar.clicked.connect(self._mandar)
         lay.addLayout(fila_botones(self.btn_cerrar, self.btn_detener, self.btn_mandar))
+        self._ajustando = False
         if info and info.get('version'):
             self._poner_info(info)
             self._cargar_candidatos()
         else:
             self._cargar_version()
+
+    # --- El alto: Qt mide los textos que se cortan en líneas como si fueran angostísimos y el diálogo salía más
+    # bajo que lo suyo: «Recibirán el aviso» tapaba la caja del mensaje. Aquí, del alto justo para su ancho, y vuelve a
+    # medirse cada vez que cambia lo de adentro (los nombres, el avance o un error).
+    def _ajustar_alto(self):
+        if self._ajustando or not self.isVisible():
+            return
+        self._ajustando = True
+        try:
+            alto = self.layout().totalHeightForWidth(self.width())
+            if alto > 0:
+                self.setMinimumHeight(alto)
+                if self.height() < alto:
+                    self.resize(self.width(), alto)
+        finally:
+            self._ajustando = False
+
+    def showEvent(self, evento):
+        super().showEvent(evento)
+        self._ajustar_alto()
+
+    def event(self, evento):
+        resultado = super().event(evento)
+        if evento.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
+            self._ajustar_alto()
+        return resultado
 
     # --- Versión y candidatos
     def _ocupado_envio(self):
@@ -6937,7 +7300,7 @@ class DialogoAnunciar(QDialog):
         def fallo(error):
             if numero == self._num_version and not isinstance(error, Cancelada) and not self._ocupado_envio():
                 self.lbl_publicada.poner('')
-                self._error(FALTA_SERVIDOR if getattr(error, 'desconocida', False) else
+                self._error(falta_servidor() if getattr(error, 'desconocida', False) else
                             f'No se pudo leer la versión publicada: {mensaje_de(error)}')
                 if not texto_version(self.version.text()):
                     self.lbl_cuantos.setText('Escribe la versión que quieres anunciar.')
@@ -7003,7 +7366,7 @@ class DialogoAnunciar(QDialog):
         def fallo(error):
             if numero == self._num and not isinstance(error, Cancelada) and not self._ocupado_envio():
                 self.lbl_cuantos.setText('No se pudo saber a quién avisar.')
-                self._error(FALTA_SERVIDOR if getattr(error, 'desconocida', False) else mensaje_de(error))
+                self._error(falta_servidor() if getattr(error, 'desconocida', False) else mensaje_de(error))
 
         self.trabajos.iniciar(lambda: cliente.candidatos_aviso(version, a_quien), listo, fallo, clave='candidatos')
 
@@ -7409,9 +7772,9 @@ def _sobrantes(datos, conocidos):
 
 
 def secciones_ficha(ficha):
-    """La ficha técnica (un dict) → [{titulo, filas: [(nombre, valor, color)], puntos: [(color, estado, texto)], extra}]: Sistema,
-    Procesador, Memoria, Tarjeta gráfica, Pantallas, Discos, DaVinci Resolve, Motores, Componentes, Revisión (los puntos, lo que
-    falta primero), Puesta al día y Otros datos. Lo que no viene no sale; lo que viene con otra forma, o no se conoce, va en
+    """La ficha técnica (un dict) → [{titulo, filas: [(nombre, valor, color)], puntos: [(color, estado, texto)], extra}]: Revisión
+    (los puntos, lo que falta primero) y Puesta al día arriba; después Sistema, Procesador, Memoria, Tarjeta gráfica, Pantallas,
+    Discos, DaVinci Resolve, Motores, Componentes y Otros datos. Lo que no viene no sale; lo que viene con otra forma, o no se conoce, va en
     bruto a «Otros datos». Nunca confía en los tipos: todo lo puede mandar mal un programa viejo o roto."""
     ficha = ficha if isinstance(ficha, dict) else {}
     secciones, otros = [], []
@@ -7582,6 +7945,9 @@ def secciones_ficha(ficha):
 
     otros += [(str(k), texto_bruto(x), None) for k, x in ficha.items() if k not in CAMPOS_FICHA]
     seccion('Otros datos', otros)
+    # (2.14: lo que dice qué hacer, primero; los datos del equipo, debajo, para quien los busque)
+    primero = ('Revisión', 'Puesta al día')
+    secciones.sort(key=lambda s: s['titulo'] not in primero)
     return secciones
 
 
@@ -7888,6 +8254,35 @@ def correo_aviso(detalle):
     return None
 
 
+class PilaPestanas(QWidget):
+    """Las pestañas del panel, una sobre otra y solo se ve una; mide solo la que se ve. (Con QStackedWidget, el alto era el
+    de la pestaña más alta: su heightForWidth no hace caso de la política Ignored y «Pago» salía con hueco y barra.)"""
+
+    def __init__(self):
+        super().__init__()
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._actual = None
+
+    def addWidget(self, pagina):
+        self._lay.addWidget(pagina)
+        if self._actual is None:
+            self._actual = pagina
+        else:
+            pagina.hide()
+
+    def setCurrentWidget(self, pagina):
+        if pagina is self._actual:
+            return
+        if self._actual is not None:
+            self._actual.hide()
+        self._actual = pagina
+        pagina.show()
+
+    def currentWidget(self):
+        return self._actual
+
+
 class PanelDetalle(QFrame):
     """El panel de la licencia elegida: cliente (con «Editar»), clave, estado y límite de equipos, cada equipo con su
     versión, acciones, notas internas, pedido o canje e historial."""
@@ -7928,11 +8323,10 @@ class PanelDetalle(QFrame):
         lv.setSpacing(8)
         lv.addWidget(cuadro_icono('llave', 'tenue', 48), 0, Qt.AlignmentFlag.AlignHCenter)
         lv.addSpacing(8)
-        t1 = etiqueta('Elige una fila')
+        t1 = etiqueta('Elige uno de la lista')   # (sirve en Ventas, una tabla, y en Clientes, fichas)
         t1.setFont(fuente(15, QFont.Weight.DemiBold))
         t1.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        t2 = etiqueta('Selecciona una fila de la tabla para ver su licencia, sus equipos, el historial y las acciones.',
-                      'suave')
+        t2 = etiqueta('Aquí ves su licencia, sus equipos, el historial y las acciones.', 'suave')
         t2.setWordWrap(True)
         t2.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for w in (t1, t2):
@@ -8067,15 +8461,23 @@ class PanelDetalle(QFrame):
         self.btn_recurrente.clicked.connect(lambda: self.accion.emit('recurrente', {}))
         self.btn_reembolso.clicked.connect(lambda: self.accion.emit('reembolsar', {}))
         self.btn_eliminar.clicked.connect(self._eliminar_o_restaurar)
-        lista = QVBoxLayout()   # (una lista de acciones: el texto a la izquierda, como un menú, y más juntas)
-        lista.setSpacing(8)
-        for w in (self.btn_bloquear, self.btn_reenviar, self.btn_avisar, self.nota_avisar, self.btn_recurrente,
-                  self.btn_reembolso, self.nota_reembolso, self.btn_eliminar, self.nota_eliminar):
-            if isinstance(w, QPushButton):
-                w.setMinimumHeight(36)
-                w.setProperty('lista', True)
-            lista.addWidget(w)
-        self.sec_acc.lay.addLayout(lista)
+        # (2.14, el dueño: «muchos botones, satura»: en «Licencia» solo lo de la licencia; lo del pago va en «Pago», debajo
+        # del pedido. Las explicaciones, en el globito de cada botón y en la pregunta antes de hacerlo)
+        self.nota_reembolso.hide()
+        self.btn_reembolso.setToolTip(self.nota_reembolso.text())
+        for lista_w, destino in (((self.btn_bloquear, self.btn_reenviar, self.btn_avisar, self.nota_avisar), self.sec_acc),
+                                 ((self.btn_recurrente, self.btn_reembolso, self.btn_eliminar, self.nota_eliminar),
+                                  self.sec_ped)):
+            lista = QVBoxLayout()   # (una lista de acciones: el texto a la izquierda, como un menú, y más juntas)
+            lista.setSpacing(8)
+            if destino is self.sec_ped:
+                lista.setContentsMargins(0, 6, 0, 0)
+            for w in lista_w:
+                if isinstance(w, QPushButton):
+                    w.setMinimumHeight(36)
+                    w.setProperty('lista', True)
+                lista.addWidget(w)
+            destino.lay.addLayout(lista)
 
         # Notas internas (solo las ve el dueño)
         self.sec_notas = Seccion('Notas internas')
@@ -8131,7 +8533,7 @@ class PanelDetalle(QFrame):
         bp.setSpacing(22)
         self.grupo_pestanas = QButtonGroup(self)
         self.btn_pestana = {}
-        self.pila = QStackedWidget()
+        self.pila = PilaPestanas()
         self._paginas = {}
         for n, (clave, texto, secciones) in enumerate(self.PESTANAS):
             b = QPushButton(texto)
@@ -8178,12 +8580,7 @@ class PanelDetalle(QFrame):
         if manual:
             self._pestana_elegida = clave
         self.btn_pestana[clave].setChecked(True)
-        self.pila.setCurrentWidget(self._paginas[clave])
-        # (el alto de la pila es el de la pestaña que se ve: así no queda espacio vacío debajo de una corta)
-        for c, pagina in self._paginas.items():
-            pagina.setSizePolicy(QSizePolicy.Policy.Preferred,
-                                 QSizePolicy.Policy.Preferred if c == clave else QSizePolicy.Policy.Ignored)
-        self.pila.adjustSize()
+        self.pila.setCurrentWidget(self._paginas[clave])   # (mide solo la que se ve: sin hueco debajo de una corta)
 
     def visible(self, seccion):
         """¿Esa sección se muestra (en su pestaña, aunque la pestaña que se ve sea otra)? Para las pruebas y el estado."""
@@ -8515,11 +8912,9 @@ class PanelDetalle(QFrame):
         self.btn_recurrente.setVisible(bool(ped and ped['checkout_id']))
         eliminada = venta_eliminada(ped)
         self.btn_reembolso.setVisible(bool(ped and ped['estado'] == 'pagado') and not eliminada)
-        self.nota_reembolso.setVisible(self.btn_reembolso.isVisibleTo(self.sec_acc))
         self._boton_eliminar(ped, eliminada, libre)
-        self.sec_acc.setVisible(self.detalle is not None and any(
-            b.isVisibleTo(self.sec_acc) for b in (self.btn_bloquear, self.btn_reenviar, self.btn_avisar, self.btn_recurrente,
-                                                  self.btn_reembolso, self.btn_eliminar)))
+        self.sec_acc.setVisible(self.detalle is not None and self.sec_acc in self._visibles and any(
+            b.isVisibleTo(self.sec_acc) for b in (self.btn_bloquear, self.btn_reenviar, self.btn_avisar)))
         for b in (self.btn_bloquear, self.btn_recurrente, self.btn_reembolso, self.btn_liberar_todos, self.btn_editar):
             b.setEnabled(libre)
         self.btn_nota.setEnabled(libre and self.txt_nota.toPlainText().strip() != self._nota_guardada.strip())
@@ -8551,10 +8946,9 @@ class PanelDetalle(QFrame):
             nota = f"La eliminaste {fecha_frase(ped['eliminada'])}: no sale en la lista ni en los totales."
         else:
             nota = 'Sale de la lista y de los totales, pero no se borra: la puedes restaurar.'
-        self.btn_eliminar.setToolTip('Vuelve a la lista y a los totales' if eliminada else
-                                     'La quita de la lista y de los totales (no se borra)')
+        self.btn_eliminar.setToolTip(nota)
         self.nota_eliminar.setText(nota)
-        self.nota_eliminar.setVisible(True)
+        self.nota_eliminar.setVisible(not puede)   # (lo demás, en el globito: solo se ve lo que hay que hacer)
 
     def _eliminar_o_restaurar(self):
         ped = (self.detalle or {}).get('pedido')
@@ -9207,8 +9601,7 @@ class PanelError(QFrame):
         t1 = etiqueta('Elige un error')
         t1.setFont(fuente(15, QFont.Weight.DemiBold))
         t1.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        t2 = etiqueta('Selecciona un error de la tabla para ver el informe que mandó CineCaptions, el cliente y su equipo.',
-                      'suave')
+        t2 = etiqueta('Aquí ves el informe que mandó CineCaptions, la captura, el cliente y su equipo.', 'suave')
         t2.setWordWrap(True)
         t2.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for w in (t1, t2):
@@ -9555,13 +9948,25 @@ class PanelError(QFrame):
 
 # ---------------------------------------------------------------- Ventana principal
 
-PAGINAS = [('resumen', 'inicio', 'Resumen'), ('ventas', 'recibo', 'Ventas'), ('versiones', 'capas', 'Versiones'),
-           ('canjes', 'regalo', 'Canjes'), ('cupones', 'cupon', 'Cupones'), ('avisos', 'megafono', 'Avisos'),
-           ('errores', 'alerta', 'Errores')]
-# El título grande de la página, si es más largo que su nombre en la isla (2.8: con Cupones, «Canjes de Gumroad» ya no
-# cabía en la isla a 1440 px)
-TITULOS = {'canjes': 'Canjes de Gumroad'}
+# 2.14 («más simple»): 5 páginas en la isla. Canjes (Gumroad) va dentro de Ventas y Avisos dentro de Clientes, como
+# pestañas debajo del título; Versiones ya no es una página: sus clientes son las fichas de Clientes y su «Avisar a los
+# desactualizados…» es la franja de arriba de Clientes.
+PAGINAS = [('resumen', 'inicio', 'Resumen'), ('clientes', 'usuario', 'Clientes'), ('ventas', 'recibo', 'Ventas'),
+           ('cupones', 'cupon', 'Cupones'), ('errores', 'alerta', 'Errores')]
+SUBPAGINAS = {'clientes': (('clientes', 'Fichas'), ('avisos', 'Avisos enviados')),
+              'ventas': (('ventas', 'Recurrente'), ('canjes', 'Gumroad'))}
+PADRE = {hija: padre for padre, hijas in SUBPAGINAS.items() for hija, _t in hijas}
+PADRE['versiones'] = 'clientes'   # (la página de antes: quien la pide llega a Clientes)
+# El título grande de la página, si es más largo que su nombre en la isla. 2.14: con Clientes, el título largo de Canjes
+# («Canjes de Gumroad») cerraba los nombres de la isla a 1440 px; el subtítulo ya dice que son de Gumroad
+TITULOS = {}
+
+
+def pagina_visible(pagina):
+    """La página de la isla a la que pertenece (Canjes → Ventas, Avisos → Clientes)."""
+    return PADRE.get(pagina, pagina)
 SUBTITULOS = {'resumen': 'Cómo van tus ventas y quién ya tiene la última versión',
+              'clientes': 'Cada cliente en una ficha: el color dice cómo está y si necesita algo',
               'ventas': 'Los pagos de Recurrente, cada uno con su licencia CC-',
               'versiones': 'Quién ya tiene la última versión de CineCaptions y a quién avisarle',
               'canjes': 'Las compras de Gumroad que se canjearon por una licencia CC-',
@@ -9582,7 +9987,7 @@ def falta_servidor_licencias(producto):
             f'nuevos ({CARPETAS_PAGOS.get(producto, "pagos/")}).')
 
 
-HOLGURA_ISLA = 16   # 2.7: lo que la isla deja libre junto al título y a «Exportar CSV» (si no cabe, cierra nombres)
+HOLGURA_ISLA = 12   # 2.7 (2.14: de 16 a 12, para que quepan las 8 páginas): lo que la isla deja libre junto al título y a «Exportar CSV» (si no cabe, cierra nombres)
 SERVIDOR_SIN_ELIMINAR = ('Tu servidor todavía no sabe eliminar ventas: falta subir el pagos/admin.php nuevo. La venta '
                          'sigue igual que antes.')
 SERVIDOR_SIN_BORRAR_ERRORES = ('Falta subir el pagos/admin.php nuevo (el de la app 2.10) para poder borrarlos. Los errores '
@@ -9654,6 +10059,7 @@ class VentanaPrincipal(QMainWindow):
         self._timer_buscar_v = self._temporizador(450, self._cargar_ventas)
         self._timer_buscar_c = self._temporizador(450, self._cargar_canjes)
         self._timer_filtro = self._temporizador(180, self._filtrar_locales)   # versiones, avisos y errores, aquí
+        self._timer_fichas = self._temporizador(120, self._poner_fichas)      # 2.14: las fichas de la página Clientes
         self._timer_error = self._temporizador(140, self._cargar_error)
         self._anchos_lado = {'otras': None}   # el ancho del panel de la derecha en las demás páginas
         try:   # en Errores, la PARTE de la ventana (se mantiene al cambiar el tamaño)
@@ -9663,6 +10069,8 @@ class VentanaPrincipal(QMainWindow):
         self._auto = QTimer(self)
         self._auto.setInterval(AUTO_MS)
         self._auto.timeout.connect(self._actualizar_solo)
+        global PRODUCTO_ACTUAL
+        PRODUCTO_ACTUAL = self.config.producto
         self.setWindowTitle(APP if self.config.producto == "cinecaptions" else f"{APP} · {PRODUCTOS[self.config.producto][0]}")
         self.setWindowIcon(icono_app())
         self.setMinimumSize(1100, 620)   # (más angosta, los filtros de Versiones y el panel ya no caben)
@@ -9684,7 +10092,7 @@ class VentanaPrincipal(QMainWindow):
     # --- Armado
     def _armar_atajos(self):
         """Sin barra de menús: la configuración está a la derecha de la isla de arriba y estos atajos siguen funcionando
-        (Ctrl+1…6 abren las páginas en el orden de la isla)."""
+        (Ctrl+1…5 abren las páginas en el orden de la isla)."""
         for tecla, funcion in (('F5', lambda: self.actualizar_todo()), ('Ctrl+E', self.exportar_csv),
                                ('Ctrl+Q', self.close), ('Ctrl+R', lambda: self.actualizar_todo())):
             a = QAction(self)
@@ -9729,11 +10137,35 @@ class VentanaPrincipal(QMainWindow):
         titulo.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, -0.3)   # (Inter grande se ve mejor un poco más junta)
         self.lbl_titulo.setFont(titulo)
         self.lbl_sub = Recortada('', 'paginaSub')
+        self.lbl_sub.setFixedHeight(24)
+        # 2.14: en Clientes y Ventas, en vez del subtítulo, sus pestañas («Clientes · Avisos enviados», «Recurrente ·
+        # Gumroad»); del mismo alto que el subtítulo: la página no salta al cambiar
+        self.sub_pestanas = QWidget()
+        self.sub_pestanas.setFixedHeight(24)
+        sp = QHBoxLayout(self.sub_pestanas)
+        sp.setContentsMargins(0, 0, 0, 0)
+        sp.setSpacing(20)
+        grupo = QButtonGroup(self)
+        grupo.setExclusive(True)
+        self.btn_sub = {}
+        for hijas in SUBPAGINAS.values():
+            for clave, texto in hijas:
+                b = QPushButton(texto)
+                b.setObjectName('subpestana')
+                b.setCheckable(True)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda _c=False, k=clave: self.ir_a(k))
+                grupo.addButton(b)
+                self.btn_sub[clave] = b
+                sp.addWidget(b)
+        sp.addStretch(1)
+        self.sub_pestanas.hide()
         col.addWidget(self.lbl_titulo)
         col.addWidget(self.lbl_sub)
+        col.addWidget(self.sub_pestanas)
         enc.addLayout(col, 1)
         self.btn_exportar = boton('Exportar CSV', 'exportar')
-        self.btn_exportar.setToolTip(f'Guardar esta tabla para Excel ({CTRL}E)')
+        self.btn_exportar.setToolTip(f'Guardar esta lista para Excel ({CTRL}E)')
         self.btn_exportar.clicked.connect(self.exportar_csv)
         enc.addWidget(self.btn_exportar)
         # 2.10: en Errores, en el mismo lugar, «Informe completo»: todos los errores con su informe técnico en un solo archivo
@@ -9762,11 +10194,15 @@ class VentanaPrincipal(QMainWindow):
         self.divisor.setChildrenCollapsible(False)
         self.paginas = QStackedWidget()
         self._indices = {}
-        for clave, armar in (('resumen', self._armar_resumen), ('ventas', self._armar_ventas),
-                             ('versiones', self._armar_versiones), ('canjes', self._armar_canjes),
-                             ('cupones', self._armar_cupones), ('avisos', self._armar_avisos),
-                             ('errores', self._armar_errores)):
+        for clave, armar in (('resumen', self._armar_resumen), ('clientes', self._armar_clientes),
+                             ('ventas', self._armar_ventas), ('versiones', self._armar_versiones),
+                             ('canjes', self._armar_canjes), ('cupones', self._armar_cupones),
+                             ('avisos', self._armar_avisos), ('errores', self._armar_errores)):
             self._indices[clave] = self.paginas.addWidget(armar())
+        # 2.14: las fichas de Clientes se rearman cuando cambian los clientes de Versiones (o sus avisos) o los errores
+        for modelo in (self.modelo_ver, self.modelo_cli):
+            modelo.modelReset.connect(self._timer_fichas.start)
+            modelo.dataChanged.connect(lambda *_a: self._timer_fichas.start())
         self.panel = PanelDetalle()
         self.panel.accion.connect(self._accion)
         self.panel.copiar.connect(self._copiar)
@@ -9884,7 +10320,12 @@ class VentanaPrincipal(QMainWindow):
         self.t_reemb = Tarjeta('Reembolsos')
         self.t_lic = Tarjeta('Licencias')
         self.t_equipos = Tarjeta('Equipos activos')
-        lay.addWidget(FilaTarjetas([self.t_hoy, self.t_mes, self.t_total, self.t_reemb, self.t_lic, self.t_equipos]))
+        # 2.14 («más compacto»): 4 tarjetas. Los reembolsos van en el detalle de Total y los equipos en el de Licencias
+        # (sus tarjetas siguen armadas, escondidas: de ahí salen esos números)
+        lay.addWidget(FilaTarjetas([self.t_hoy, self.t_mes, self.t_total, self.t_lic]))
+        for t in (self.t_reemb, self.t_equipos):
+            t.setParent(contenido)
+            t.hide()
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(16)
@@ -9899,7 +10340,7 @@ class VentanaPrincipal(QMainWindow):
         grid.addWidget(self.recientes, 0, 1)
         # (2.3: sin «Anunciar versión…»: la acción vive en Versiones, junto a quién va atrasado; aquí, «Ver equipos»)
         self.bloque_versiones = BloqueVersiones(con_grafica=True, ancha=True, con_boton=False)
-        self.bloque_versiones.ver.connect(lambda: self.ir_a('versiones'))
+        self.bloque_versiones.ver.connect(lambda: self.ir_a('clientes'))
         self.bloque_versiones.anunciar.connect(self.anunciar)
         grid.addWidget(self.bloque_versiones, 1, 0, 1, 2)
         grid.setColumnStretch(0, 13)
@@ -9915,7 +10356,7 @@ class VentanaPrincipal(QMainWindow):
         campo.addAction(icono('buscar', TEXTO_TENUE, 16), QLineEdit.ActionPosition.LeadingPosition)
         campo.textChanged.connect(lambda _t: timer.start())
         campo.returnPressed.connect(lambda: (timer.stop(), funcion()))
-        campo.setMinimumWidth(170)
+        campo.setMinimumWidth(140)   # (a 1100 px, con 170 se cortaban los filtros de Ventas; su texto se acorta solo)
         campo.setMaximumWidth(460)
         return campo
 
@@ -9966,16 +10407,125 @@ class VentanaPrincipal(QMainWindow):
             self._alto_pie_px = boton('Cargar más', 'abajo', chico=True).sizeHint().height()
         return self._alto_pie_px
 
+    def _armar_clientes(self):
+        """2.14 (propuesta 4 «Fichas de clientes», elegida por el dueño): cada cliente en una ficha con un color que dice
+        cómo está; «Necesitan algo» deja solo a los que piden una acción (errores sin ver, versión vieja sin avisar). Con
+        un clic, su licencia sale en el panel de la derecha, con las mismas acciones que en Versiones."""
+        self.filtro_fichas = Segmentos(FILTROS_FICHAS, 'todos')
+        self.filtro_fichas.cambiado.connect(lambda _v: self._poner_fichas())
+        self.filtro_fichas.setToolTip('«Necesitan algo»: errores sin ver, o una versión vieja y todavía sin avisar')
+        self.buscar_fichas = self._campo_buscar(('Buscar cliente, correo o equipo…', 'Buscar cliente…', 'Buscar…'),
+                                                self._timer_fichas, self._poner_fichas)
+        self.buscar_fichas.setToolTip(f'Busca por nombre, correo, clave CC-, equipo o versión ({CTRL}F)')
+        self.grilla = GrillaFichas()
+        self.grilla.setObjectName('paginaContenido')   # (transparente, como el Resumen)
+        self.grilla.elegida.connect(self._elegir_ficha)
+        scroll = QScrollArea()
+        scroll.setObjectName('paginaScroll')
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setAutoFillBackground(False)
+        scroll.setWidget(self.grilla)
+        self.scroll_fichas = scroll
+        self.lbl_pie_fichas = etiqueta('', 'tenue')
+        # 2.14: arriba, en una línea, quién va atrasado y «Avisar a los N…» (lo que era la tarjeta de Versiones)
+        self.plan_versiones = PlanVersiones(compacta=True)
+        self.plan_versiones.anunciar.connect(self.anunciar)
+        self.grafica_versiones = self.plan_versiones.grafica
+        pagina = self._pagina(self.plan_versiones, self._barra_tabla(self.filtro_fichas, self.buscar_fichas), scroll,
+                              self.lbl_pie_fichas)
+        pagina.layout().setStretchFactor(scroll, 1)
+        return pagina
+
+    def _poner_fichas(self):
+        """Las fichas de Clientes con lo último de Versiones (y de Errores, si llegaron); el filtro y la búsqueda se
+        aplican aquí. Primero los que tienen errores sin ver, después los demás que necesitan algo, luego el resto y al
+        final las licencias bloqueadas; en cada grupo, el que usó el programa hace menos va antes."""
+        if not hasattr(self, 'grilla'):
+            return
+        ultima = self.modelo_ver.ultima
+        sin_ver = {f.get('licencia_id'): f.get('sin_ver') or 0 for f in self.modelo_cli.filas}
+        todos = [(c, estado_ficha(c, ultima, sin_ver.get(c.get('licencia_id'), 0),
+                                  c.get('licencia_id') in self.modelo_ver.enviando)) for c in self.modelo_ver.filas]
+
+        def grupo(c, e):
+            if c.get('licencia_estado') != 'activa':
+                return 'bloqueadas'
+            if e[2]:
+                return 'necesitan'
+            return 'al_dia' if c.get('estado') == 'al_dia' else 'otros'
+
+        cuenta = {}
+        for c, e in todos:
+            g = grupo(c, e)
+            cuenta[g] = cuenta.get(g, 0) + 1
+        self.filtro_fichas.contar('todos', len(todos))
+        for valor in ('necesitan', 'al_dia', 'bloqueadas'):
+            self.filtro_fichas.contar(valor, cuenta.get(valor, 0))
+        filtro, buscado = self.filtro_fichas.valor, _plano(self.buscar_fichas.text().strip())
+
+        def busca(c):
+            campos = [c.get('cliente'), c.get('correo'), c.get('clave'), texto_version(c.get('version'))]
+            campos += [nombre_pc(e) for e in c.get('filas') or []]
+            return buscado in _plano(' '.join(str(x) for x in campos if x))
+
+        visibles = [(c, e) for c, e in todos if (filtro == 'todos' or grupo(c, e) == filtro) and (not buscado or busca(c))]
+        visibles.sort(key=lambda ce: ce[0].get('ultima') or '', reverse=True)
+        visibles.sort(key=lambda ce: 0 if ce[1][1] == PELIGRO else {'necesitan': 1, 'bloqueadas': 3}.get(grupo(*ce), 2))
+        if self.servidor_nuevo is False:
+            mensaje = falta_servidor()
+        elif self.versiones is None:
+            mensaje = 'Cargando clientes…'
+        elif not todos:
+            mensaje = 'Todavía ningún cliente activó el programa.'
+        elif buscado:
+            mensaje = f'Ningún cliente coincide con «{self.buscar_fichas.text().strip()}».'
+        else:
+            mensaje = {'necesitan': 'Ningún cliente necesita algo ahora mismo.'}.get(filtro, 'Ningún cliente con este filtro.')
+        self.grilla.poner(visibles, mensaje)
+        pie = plural(len(visibles), 'cliente', 'clientes') if todos else ''
+        if todos and filtro == 'todos' and not buscado and cuenta.get('necesitan'):
+            pie += f" · {plural(cuenta['necesitan'], 'necesita algo', 'necesitan algo')}"
+        self.lbl_pie_fichas.setText(pie)
+        # 2.14: en la isla, los mismos que «Necesitan algo» (versión vieja sin avisar o errores sin ver: los errores se
+        # cargan desde el Resumen, así el número no cambia al abrir Clientes)
+        necesitan = cuenta.get('necesitan', 0)
+        self.barra.botones['clientes'].poner_contador(necesitan or None, AVISO if necesitan else None)
+        # La elegida sigue elegida si se ve; si un filtro la esconde (o ya no está), el panel se vacía, como en las tablas
+        lid = self.grilla.lid
+        if self.pagina == 'clientes' and self.seleccion and self.seleccion[0] == 'licencia':
+            lid = self.seleccion[1]
+        if lid is not None and any(c.get('licencia_id') == lid for c, _e in visibles):
+            self.grilla.elegir(lid)
+        else:
+            self.grilla.elegir(None)
+            if self.pagina == 'clientes' and self.seleccion and self.seleccion[0] == 'licencia':
+                self.seleccion = None
+                self.panel.mostrar_vacio()
+
+    def _elegir_ficha(self, fila):
+        """Una ficha de Clientes: su licencia en el panel de la derecha (como una fila de Versiones)."""
+        if self.pagina != 'clientes' or not fila or not fila.get('licencia_id'):
+            return
+        seleccion = ('licencia', fila['licencia_id'])
+        self._suelta = None
+        if self.seleccion == seleccion and self.panel.fila is not None:
+            return
+        self.seleccion = seleccion
+        self.panel.mostrar_fila('licencia', fila)
+        self._timer_detalle.start()
+
     def _armar_ventas(self):
         self.fechas_v = Segmentos(FILTROS_FECHA, 0)
         self.fechas_v.cambiado.connect(lambda _d: self._filtrar_fechas())
         self.filtro = QComboBox()
         for texto, valor in FILTROS_VENTAS:
             self.filtro.addItem(texto, valor)
-        # Del ancho de la opción más larga («Pagadas y reembolsadas»); en una ventana angosta se achica hasta 150
+        # Del ancho de la opción más larga («Pagadas y reembolsadas»), también en una ventana angosta: ahí ceden primero
+        # «Crear licencia» (se queda con su ícono) y el buscador (su texto se acorta); si no, salía «Pagadas y ree».
         self.filtro.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.filtro.setMinimumWidth(150)
-        self.filtro.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.filtro.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.filtro.setCursor(Qt.CursorShape.PointingHandCursor)
         self.filtro.currentIndexChanged.connect(lambda _i: self._cargar_ventas())
         self._poner_filtro_eliminadas(None)   # («Eliminadas» se puede elegir cuando se sepa que el servidor las tiene)
@@ -9994,7 +10544,7 @@ class VentanaPrincipal(QMainWindow):
         pie.addStretch(1)
         pie.addWidget(self.btn_mas)
         # «Crear licencia»: una licencia regalada (licencia_crear), a la derecha de la barra
-        self.btn_crear_licencia = boton('Crear licencia', 'mas', tipo='primario')
+        self.btn_crear_licencia = boton('Crear licencia', 'mas', tipo='primario', plegable=True)
         self.btn_crear_licencia.setToolTip('Regala una licencia sin que pague: sale en Ventas como una venta de $0')
         self.btn_crear_licencia.clicked.connect(lambda: self.crear_licencia())
         return self._pagina(self._barra_tabla(self.fechas_v, self.filtro, self.buscar_v, None, self.btn_crear_licencia),
@@ -10003,9 +10553,6 @@ class VentanaPrincipal(QMainWindow):
     def _armar_versiones(self):
         """Arriba, la tarjeta que dice quién va atrasado y la acción de avisarles (PlanVersiones); abajo, un cliente por
         fila, con los que faltan por avisar primero y su botón «Avisar» (un clic: pregunta y manda el correo)."""
-        self.plan_versiones = PlanVersiones()
-        self.plan_versiones.anunciar.connect(self.anunciar)
-        self.grafica_versiones = self.plan_versiones.grafica   # (los equipos de cada versión, en la tarjeta)
         self.filtro_ver = Segmentos(FILTROS_VERSION, 'todos')
         self.filtro_ver.cambiado.connect(lambda _v: self._filtrar_locales())
         self.filtro_ver.setToolTip('Cuentan los clientes con la licencia activa («Todos» también los bloqueados)')
@@ -10021,8 +10568,9 @@ class VentanaPrincipal(QMainWindow):
         self.tabla_ver.entered.connect(self._cursor_versiones)
         self.tabla_ver.viewportEntered.connect(lambda: self.tabla_ver.viewport().unsetCursor())
         self.lbl_pie_ver = etiqueta('', 'tenue')
-        return self._pagina(self.plan_versiones, self._barra_tabla(self.filtro_ver, self.buscar_ver),
-                            self._marco(self.tabla_ver), self.lbl_pie_ver)
+        # (2.14: esta página ya no se abre; su modelo es el de las fichas de Clientes y su tabla, la que se exporta)
+        return self._pagina(self._barra_tabla(self.filtro_ver, self.buscar_ver), self._marco(self.tabla_ver),
+                            self.lbl_pie_ver)
 
     def _cursor_versiones(self, indice):
         datos = indice.data(ROL_INSIGNIA) if indice.isValid() else None
@@ -10225,10 +10773,13 @@ class VentanaPrincipal(QMainWindow):
 
     # --- Páginas
     def ir_a(self, pagina):
+        if pagina == 'versiones':   # (2.14: ya no es una página; sus clientes son las fichas)
+            pagina = 'clientes'
         if pagina not in self._indices:
             return
         self.pagina = pagina
-        self.barra.marcar(pagina)
+        padre = pagina_visible(pagina)
+        self.barra.marcar(padre)
         self.paginas.setCurrentIndex(self._indices[pagina])
         # 2.10: el ancho mínimo de la columna es el de la página que se ve (la pila tomaba el de la más ancha, Ventas, y en
         # una ventana angosta el panel del error quedaba más angosto que lo suyo y se cortaba a la derecha)
@@ -10239,14 +10790,22 @@ class VentanaPrincipal(QMainWindow):
             politica = p.sizePolicy()
             politica.setHorizontalPolicy(p._politica_h if i == self._indices[pagina] else QSizePolicy.Policy.Ignored)
             p.setSizePolicy(politica)
-        self.lbl_titulo.setText(TITULOS.get(pagina) or next(texto for clave, _i, texto in PAGINAS if clave == pagina))
+        self.lbl_titulo.setText(TITULOS.get(padre) or next(texto for clave, _i, texto in PAGINAS if clave == padre))
         self.lbl_sub.poner(self._subtitulo(pagina))
+        hijas = SUBPAGINAS.get(padre)
+        self.lbl_sub.setVisible(not hijas)
+        self.sub_pestanas.setVisible(bool(hijas))
+        for clave, b in self.btn_sub.items():
+            b.setVisible(PADRE.get(clave) == padre)
+            b.setToolTip(self._subtitulo(clave))
+        if pagina in self.btn_sub:
+            self.btn_sub[pagina].setChecked(True)
         self.lado.setVisible(pagina not in ('resumen', 'cupones'))   # (2.8: Cupones, sin panel: la tabla a todo lo ancho)
         self.lado.setCurrentWidget(self.panel_error if pagina == 'errores' else self.panel)
-        self.btn_exportar.setVisible(pagina in ('ventas', 'versiones', 'canjes'))
+        self.btn_exportar.setVisible(pagina in ('ventas', 'clientes', 'canjes'))
         self.btn_informe_err.setVisible(pagina == 'errores')
         self._tamano_lado(pagina)
-        if pagina != 'versiones':
+        if pagina != 'clientes':
             self._licencia_pendiente = None
         if pagina == 'errores' and self._bandeja is not None:
             self._bandeja.hide()   # (ya está viendo los errores: el ícono de la notificación sobra)
@@ -10255,12 +10814,14 @@ class VentanaPrincipal(QMainWindow):
         self._suelta = None
         if tabla is not None:
             self._fila_elegida(tabla, tabla.selectionModel().currentIndex())
+        elif pagina == 'clientes' and self.grilla.fila_elegida():
+            self._elegir_ficha(self.grilla.fila_elegida())
         else:
             self.panel.mostrar_vacio()
         self._cargar_pagina()
 
     def _ir_a_buscar(self):
-        campo = {'ventas': self.buscar_v, 'canjes': self.buscar_c, 'versiones': self.buscar_ver,
+        campo = {'clientes': self.buscar_fichas, 'ventas': self.buscar_v, 'canjes': self.buscar_c, 'versiones': self.buscar_ver,
                  'avisos': self.buscar_av, 'errores': self.buscar_err, 'cupones': self.buscar_cup}.get(self.pagina)
         if campo is None:
             self.ir_a('ventas')
@@ -10308,23 +10869,27 @@ class VentanaPrincipal(QMainWindow):
                 self.ir_a(pagina)
                 self._elegir_fila(tabla, modelo, filas[0])
                 return
-        if self.filtro_ver.valor != 'todos':
-            self.filtro_ver.poner('todos')
-        if self.buscar_ver.text():
-            self.buscar_ver.clear()
-        self._filtrar_locales()
-        self.ir_a('versiones')
+        # 2.14: si no, su ficha en Clientes (sin filtro ni búsqueda que la escondan)
+        if self.filtro_fichas.valor != 'todos':
+            self.filtro_fichas.poner('todos')
+        if self.buscar_fichas.text():
+            self.buscar_fichas.clear()
+        self.ir_a('clientes')
         self._licencia_pendiente = (lid, f"{lid}/{error.get('equipo')}", error.get('clave'))
         self._elegir_pendiente()
 
     def _elegir_pendiente(self):
-        """La licencia de «Abrir licencia» en Versiones, en cuanto están los equipos."""
-        if not self._licencia_pendiente or self.pagina != 'versiones' or not self.modelo_ver.rowCount():
+        """La licencia de «Abrir licencia» en Clientes (su ficha), en cuanto están los clientes."""
+        if not self._licencia_pendiente or self.pagina != 'clientes' or not self.modelo_ver.rowCount():
             return
-        lid, ident, clave = self._licencia_pendiente
+        lid, _ident, clave = self._licencia_pendiente
         self._licencia_pendiente = None
-        filas = self.modelo_ver.buscar('id', ident) or self.modelo_ver.buscar('licencia_id', lid)
-        if filas and self._elegir_fila(self.tabla_ver, self.modelo_ver, filas[0]):
+        self._poner_fichas()
+        fila = next((c for c in self.modelo_ver.filas if c.get('licencia_id') == lid), None)
+        if fila:
+            self.grilla.elegir(lid)
+            self._elegir_ficha(fila)
+            self.grilla.asegurar_visible(lid, self.scroll_fichas)
             return
         if clave:   # ya no tiene equipos: se busca la clave en Ventas
             self.ir_a('ventas')
@@ -10617,14 +11182,14 @@ class VentanaPrincipal(QMainWindow):
         self.servidor_cupones = False
         self.btn_nuevo_cupon.setEnabled(False)
         self._sin_crear_licencia.add(self.config.producto)
-        self._vaciar_errores(FALTA_SERVIDOR)
+        self._vaciar_errores(falta_servidor())
         for tabla in (self.tabla_ver, self.tabla_av, self.tabla_cup):
-            tabla.mensaje_vacio = FALTA_SERVIDOR_CUPONES if tabla is self.tabla_cup else FALTA_SERVIDOR
+            tabla.mensaje_vacio = FALTA_SERVIDOR_CUPONES if tabla is self.tabla_cup else falta_servidor()
             tabla.viewport().update()
-        self.grafica.vaciar(FALTA_SERVIDOR)
-        self.grafica_versiones.vaciar(FALTA_SERVIDOR)
+        self.grafica.vaciar(falta_servidor())
+        self.grafica_versiones.vaciar(falta_servidor())
         for bloque in (self.bloque_versiones, self.plan_versiones):
-            bloque.sin_datos(FALTA_SERVIDOR)
+            bloque.sin_datos(falta_servidor())
         self.panel.set_eliminar(False)
         self._poner_filtro_eliminadas(None)
         self.lbl_grafica.clear()
@@ -10787,9 +11352,16 @@ class VentanaPrincipal(QMainWindow):
             self._cargar_estadisticas(forzar)
             self._cargar_version()
             self._cargar_versiones(forzar)   # (las barras de equipos por versión del bloque de versiones)
+            if self.servidor_errores is not False:   # (2.14: el contador de Clientes cuenta los errores sin ver)
+                self._cargar_errores(forzar)
         elif self.pagina == 'versiones':
             self._cargar_versiones(forzar)
             self._cargar_version()
+        elif self.pagina == 'clientes':   # (2.14: los clientes son los de Versiones; los errores sin ver, los de Errores)
+            self._cargar_versiones(forzar)
+            self._cargar_version()
+            if self.servidor_errores is not False:
+                self._cargar_errores(forzar)
         elif self.pagina == 'avisos':
             self._cargar_avisos(forzar)
         elif self.pagina == 'cupones':
@@ -10817,7 +11389,7 @@ class VentanaPrincipal(QMainWindow):
         self.trabajos.iniciar(funcion, listo, fallo, clave=nombre)
 
     def _texto_fallo(self, error):
-        return FALTA_SERVIDOR if isinstance(error, ApiError) and error.desconocida else mensaje_de(error)
+        return falta_servidor() if isinstance(error, ApiError) and error.desconocida else mensaje_de(error)
 
     def _cargar_estadisticas(self, forzar=False):
         if forzar or not self._vigente('estadisticas', AUTO_MS / 1000 - 5):
@@ -11508,6 +12080,12 @@ class VentanaPrincipal(QMainWindow):
                            apagada=not v['ingresos'])
         self.t_reemb.poner(dinero_html(v['monto_reembolsado'], moneda), plural(v['reembolsadas'], 'reembolso', 'reembolsos'),
                            AVISO if v['reembolsadas'] else None, nota, apagada=not v['monto_reembolsado'])
+        # (2.14: Total lleva los reembolsos y Licencias los equipos: lo de las dos tarjetas que se quitaron)
+        reemb = (f" · {plural(v['reembolsadas'], 'reembolso', 'reembolsos')}" if v['reembolsadas'] else '')
+        self.t_total.detalle.setText(self.t_total.detalle.text() + reemb)
+        if v['reembolsadas']:
+            reembolsado = f"Reembolsado: {dinero(v['monto_reembolsado'], moneda)}"
+            self.t_total.setToolTip('\n'.join(x for x in (self.t_total.toolTip(), reembolsado) if x))
         self.t_lic.poner(numero_html(l['activas'], 'activas' if l['activas'] != 1 else 'activa'),
                          plural(l['bloqueadas'], 'bloqueada', 'bloqueadas') if l['bloqueadas'] else 'ninguna bloqueada',
                          PELIGRO if l['bloqueadas'] else None, apagada=not l['activas'])
@@ -11520,14 +12098,13 @@ class VentanaPrincipal(QMainWindow):
         else:
             self.t_equipos.poner_titulo('Equipos activados')
             self.t_equipos.poner(numero_html(r['equipos']), 'computadoras con la licencia activada', apagada=not r['equipos'])
+        self.t_lic.setToolTip(plural(r['equipos'], 'equipo activado', 'equipos activados')
+                              + (f" · {versiones['activos_30d']:,} usados en los últimos 30 días" if versiones else ''))
         self.version_ultima = (versiones or {}).get('ultima') or self.version_ultima
         for modelo in (self.modelo_v, self.modelo_c, self.modelo_ver, self.modelo_err):
             modelo.poner_ultima(self.version_ultima)
         self.panel.ultima = self.version_ultima or self.panel.ultima
-        self.barra.botones['canjes'].poner_contador(r['canjes'])   # (sin canjes, sin contador: BotonIsla no dibuja el 0)
-        if versiones is not None:
-            self.barra.botones['versiones'].poner_contador(versiones['desactualizados'] or None,
-                                                           AVISO if versiones['desactualizados'] else None)
+        self._contar_canjes(r['canjes'])
         self._poner_bloques_versiones()
         # Las ventas eliminadas: el contador del filtro «Eliminadas» y si se puede eliminar (None: el admin.php de antes)
         eliminadas = v.get('eliminadas') if self.servidor_nuevo is not False else None
@@ -11538,6 +12115,10 @@ class VentanaPrincipal(QMainWindow):
             self._avisar('¡Nueva venta!' if nuevas == 1 else f'¡{nuevas} ventas nuevas!')
             QApplication.alert(self)
         self._poner_estado()
+
+    def _contar_canjes(self, n):
+        """2.14: cuántos canjes de Gumroad hay, en su pestaña de Ventas («Gumroad  3»; sin canjes, solo el nombre)."""
+        self.btn_sub['canjes'].setText(f'Gumroad  {n:,}' if n else 'Gumroad')
 
     def _poner_filtro_eliminadas(self, n, recargar=True):
         """«Eliminadas (3)» en el filtro de Ventas. n None: el servidor todavía no sabe eliminar ventas y la opción no se
@@ -12451,10 +13032,14 @@ class VentanaPrincipal(QMainWindow):
         self._avisar(f'Ahora ves {PRODUCTOS[self.config.producto][0]}.')
 
     def _poner_titulo(self):
+        global PRODUCTO_ACTUAL
+        PRODUCTO_ACTUAL = self.config.producto
         nombre = PRODUCTOS[self.config.producto][0]
         self.setWindowTitle(APP if self.config.producto == 'cinecaptions' else f'{APP} · {nombre}')
         if hasattr(self, 'lbl_sub'):   # (el subtítulo nombra el producto: cambia con él)
             self.lbl_sub.poner(self._subtitulo(self.pagina))
+            for clave, b in self.btn_sub.items():
+                b.setToolTip(self._subtitulo(clave))
 
     def _subtitulo(self, pagina):
         """El subtítulo de la página con el nombre del producto que se ve (y el prefijo de sus claves, si se sabe)."""
@@ -12511,8 +13096,8 @@ class VentanaPrincipal(QMainWindow):
         for bloque in (self.bloque_versiones, self.plan_versiones):
             bloque.cargando()
         self.recientes.mostrar_cargando()
-        for clave in ('canjes', 'versiones'):
-            self.barra.botones[clave].poner_contador(None)
+        self._contar_canjes(None)
+        self.barra.botones['clientes'].poner_contador(None)
         self._poner_pies()
 
     # --- 2.8: cupones de descuento (página Cupones)
@@ -12744,7 +13329,7 @@ class VentanaPrincipal(QMainWindow):
                               f"{datos['correo']}. La clave ya está copiada: pásasela tú, o vuelve a intentarlo con "
                               f'«Reenviar clave» {donde}.')
             correo = f" y le llegó por correo a {datos['correo']}" if r['correo_enviado'] else ''
-            self._copiar(clave, f'Licencia {clave} de {nombre} creada{correo}. La clave quedó copiada.')
+            self._copiar(clave, f'Licencia {clave} de {nombre} creada{correo}. Copiada: se pega en {nombre}.')
             self.accion_terminada.emit('licencia_crear', True)
             if not actual:
                 return   # (sale en las ventas de ese programa: Configuración › Producto)
@@ -12775,10 +13360,10 @@ class VentanaPrincipal(QMainWindow):
         self.trabajos.iniciar(lambda: cliente.licencia_crear(**datos), listo, fallo)
 
     def exportar_csv(self):
-        tabla = self._tabla_actual()
+        tabla = self.tabla_ver if self.pagina == 'clientes' else self._tabla_actual()
         tipo = {id(self.tabla_v): 'ventas', id(self.tabla_c): 'canjes', id(self.tabla_ver): 'versiones'}.get(id(tabla))
         if tipo is None:
-            self._avisar('Abre Ventas, Versiones o Canjes para exportar su tabla.', 'info')
+            self._avisar('Abre Clientes o Ventas para exportar su lista.', 'info')
             return
         proxy = tabla.model()
         modelo = proxy.sourceModel()
@@ -12942,10 +13527,11 @@ class Capturador(QObject):
             ('07b_ventas_eliminadas.png', lambda: self._elegir(v.tabla_v, lambda f: True), True),
             (None, lambda: v.filtro.setCurrentIndex(v.filtro.findData(''))),
             # (las páginas que cargan sus datos al abrirse: primero se abren y, cuando llegaron, se elige la fila)
-            (None, lambda: v.ir_a('versiones')),
-            ('08_versiones.png', lambda: self._elegir(v.tabla_ver, lambda f: v.modelo_ver.estado(f) == 'desactualizado')),
-            ('09_versiones_desactualizados.png', lambda: v.filtro_ver.poner('desactualizado')),
-            ('10_canjes_gumroad.png', lambda: (v.filtro_ver.poner('todos'), v.ir_a('canjes'),
+            (None, lambda: v.ir_a('clientes'), True),   # (2.14: las fichas, con uno de versión vieja elegido)
+            ('07c_clientes.png', lambda: self._ficha(lambda c: v.modelo_ver.estado(c) == 'desactualizado'), True),
+            ('07d_clientes_necesitan_algo.png', lambda: v.filtro_fichas.poner('necesitan'), True),
+            (None, lambda: v.filtro_fichas.poner('todos'), True),
+            ('10_canjes_gumroad.png', lambda: (v.ir_a('canjes'),
                                                self._elegir(v.tabla_c, lambda f: (f['equipos'] or 0) >= 1))),
             (None, lambda: v.ir_a('avisos')),
             ('11_avisos.png', lambda: self._elegir(v.tabla_av, lambda f: f['ok'])),
@@ -13068,6 +13654,14 @@ class Capturador(QObject):
                     return
         if proxy.rowCount():
             tabla.selectRow(0)
+
+    def _ficha(self, condicion):
+        """2.14: en Clientes, la primera ficha que cumple la condición (si ninguna, la primera) queda elegida."""
+        self.v._poner_fichas()   # (con lo que ya llegó: el temporizador de las fichas quizá no ha saltado)
+        fichas = self.v.grilla.fichas
+        ficha = next((f for f in fichas if condicion(f.cliente)), fichas[0] if fichas else None)
+        if ficha is not None:
+            ficha.click()
 
     def _globo(self):
         """El mouse sobre la barra del día con más ingresos: sale el globito con el monto."""

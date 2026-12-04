@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Propuesta 2 · Un solo buscador</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .zona { position: absolute; top: 230px; left: 50%; width: 860px; margin-left: -430px; z-index: 5; }
+  .saludo { margin-bottom: 26px; font-size: 40px; font-weight: 800; text-align: center; }
+  .campo { position: relative; display: flex; align-items: center; gap: 16px; height: 74px; padding: 0 26px; font-size: 24px; background: var(--sup); border: 1.5px solid var(--borde-f); border-radius: 16px; }
+  .campo > svg.i { width: 26px; height: 26px; color: var(--tenue); }
+  .campo .ph { position: absolute; left: 68px; color: var(--tenue); }
+  .caret-c { display: inline-block; width: 2px; height: 30px; margin-left: 2px; }
+  .caret { width: 2px; height: 30px; background: var(--violeta-c); animation: parpadeo 1s steps(1) infinite; }
+  @keyframes parpadeo { 50% { opacity: 0; } }
+  .sugerencias { display: flex; justify-content: center; gap: 10px; margin-top: 18px; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; font-size: 15px; font-weight: 500; color: var(--suave); border: 1px solid var(--borde); border-radius: 999px; }
+  .chip svg.i { width: 17px; height: 17px; }
+  .resultados { position: absolute; top: 166px; left: 0; right: 0; padding: 8px; background: var(--sup); border: 1px solid var(--borde-f); border-radius: 14px; box-shadow: 0 30px 70px -30px #000; }
+  .res { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 10px; }
+  .res .icono { width: 40px; height: 40px; border-radius: 10px; }
+  .res b { font-size: 18px; }
+  .res small { display: block; margin-top: 1px; font-size: 15px; color: var(--suave); }
+  .res .tipo { margin-left: auto; font-size: 14px; color: var(--tenue); }
+  .res.elegida { background: var(--elegida); }
+  .hoja { position: absolute; top: 150px; left: 50%; width: 860px; margin-left: -430px; padding: 30px 32px; }
+  .hoja .cab { display: flex; align-items: center; gap: 18px; }
+  .hoja .avatar { width: 64px; height: 64px; font-size: 21px; }
+  .hoja h2 { font-size: 30px; }
+  .hoja .cab p { margin-top: 3px; font-size: 16px; color: var(--suave); }
+  .hoja .cab .pastilla { margin-left: auto; }
+  .frases { display: grid; gap: 14px; margin-top: 26px; }
+  .frase { display: flex; align-items: center; gap: 14px; font-size: 19px; }
+  .frase .icono { width: 38px; height: 38px; border-radius: 10px; }
+  .frase .icono svg.i { width: 19px; height: 19px; }
+  .hoja .acciones { display: flex; gap: 12px; margin-top: 30px; }
+  .form { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; margin-top: 24px; }
+  .form label { display: grid; gap: 8px; font-size: 14px; font-weight: 600; color: var(--tenue); }
+  .entrada { display: flex; align-items: center; height: 54px; padding: 0 16px; font-size: 20px; font-weight: 600; color: var(--texto); background: var(--fondo); border: 1.5px solid var(--borde-f); border-radius: 10px; }
+  .entrada.activa { border-color: var(--violeta); }
+  .flotante { top: auto; bottom: 130px; right: 32px; }
+  .explica { margin-top: 20px; font-size: 18px; color: var(--suave); }
+  .explica b { color: var(--texto); }
+</style>
+</head>
+<body>
+<div class="ventana">
+  <div class="barra"><span class="logo"></span>CineCaptions Ventas<span class="ejemplo">Datos de ejemplo</span></div>
+  <div class="contenido">
+    <div class="tarjeta hoja" id="hoja">
+      <div class="cab">
+        <span class="avatar">ML</span>
+        <div><h2>Mariana López</h2><p>mariana.lopez@ejemplo.com · clienta desde el 3 de diciembre</p></div>
+        <span class="pastilla ok">Todo en orden</span>
+      </div>
+      <div class="frases">
+        <div class="frase"><span class="icono ok"><i data-i="equipo"></i></span>Tiene la licencia activa en 2 de 2 equipos</div>
+        <div class="frase"><span class="icono ok"><i data-i="actualizar"></i></span>Usa la versión 5.54, la más nueva</div>
+        <div class="frase"><span class="icono vi"><i data-i="dinero"></i></span>Pagó $29 el 3 de diciembre, con el cupón NAVIDAD</div>
+      </div>
+      <div class="acciones">
+        <span class="btn grande prim" id="reenviar"><i data-i="correo"></i>Reenviar licencia</span>
+        <span class="btn grande"><i data-i="equipo"></i>Liberar un equipo</span>
+        <span class="btn grande fantasma"><i data-i="deshacer"></i>Reembolsar</span>
+      </div>
+    </div>
+    <div class="tarjeta hoja" id="nuevo">
+      <div class="cab">
+        <span class="icono vi"><i data-i="cupon"></i></span>
+        <div><h2>Nuevo cupón</h2><p>Un código de descuento para tu próxima promoción</p></div>
+      </div>
+      <div class="form">
+        <label>Código<span class="entrada activa"><span id="codigo"></span><span class="caret-c"><span class="caret"></span></span></span></label>
+        <label>Descuento<span class="entrada">20 %</span></label>
+        <label>Vence<span class="entrada">31 de diciembre</span></label>
+      </div>
+      <p class="explica" id="explica">Quien escriba <b>VERANO</b> al pagar, paga <b>$23.20</b> en lugar de $29.</p>
+      <div class="acciones"><span class="btn grande prim" id="crear"><i data-i="check"></i>Crear cupón</span></div>
+    </div>
+    <div class="zona" id="zona">
+      <h1 class="saludo" id="saludo">¿Qué necesitas?</h1>
+      <div class="campo" id="campo">
+        <i data-i="buscar"></i><span id="q"></span><span class="caret-c" id="caret"><span class="caret"></span></span>
+        <span class="ph" id="ph">Un cliente, un correo, un código o algo que quieras hacer</span>
+      </div>
+      <div class="sugerencias" id="sugerencias">
+        <span class="chip"><i data-i="dinero"></i>Ventas de hoy</span>
+        <span class="chip"><i data-i="alerta"></i>Errores nuevos</span>
+        <span class="chip"><i data-i="cupon"></i>Crear cupón</span>
+        <span class="chip"><i data-i="campana"></i>Anunciar versión</span>
+      </div>
+      <div class="resultados" id="res-a">
+        <div class="res" id="res-mariana"><span class="icono vi"><i data-i="usuario"></i></span><div><b>Mariana López</b><small>Licencia activa en 2 equipos</small></div><span class="tipo">Cliente</span></div>
+        <div class="res"><span class="icono ok"><i data-i="dinero"></i></span><div><b>Venta de $29</b><small>Mariana López · 3 de diciembre · cupón NAVIDAD</small></div><span class="tipo">Venta</span></div>
+        <div class="res"><span class="icono av"><i data-i="campana"></i></span><div><b>Aviso de la versión 5.54</b><small>Se le envió a Mariana López el 1 de diciembre</small></div><span class="tipo">Aviso</span></div>
+      </div>
+      <div class="resultados" id="res-b">
+        <div class="res elegida" id="res-crear"><span class="icono vi"><i data-i="mas"></i></span><div><b>Crear un cupón nuevo</b><small>Un código de descuento en un paso</small></div><span class="tipo">Acción</span></div>
+        <div class="res"><span class="icono ok"><i data-i="cupon"></i></span><div><b>NAVIDAD</b><small>20 % de descuento · usado 12 veces · activo</small></div><span class="tipo">Cupón</span></div>
+      </div>
+    </div>
+    <div class="flotante" id="toast1"><i data-i="check"></i>Licencia reenviada a mariana.lopez@ejemplo.com</div>
+    <div class="flotante" id="toast2"><i data-i="check"></i>Cupón VERANO creado: 20 % de descuento</div>
+  </div>
+</div>
+<div id="subs"></div>
+<div id="capa"></div>
+<script src="motor.js"></script>
+<script>
+const DURACION = 21;
+function escena() {
+  portada(2, 'Un solo buscador', 'Escribes lo que buscas o lo que quieres hacer, y la app lo trae.');
+
+  entra('#zona', 3.0);
+  sub(3.4, 5.9, 'Una sola caja para todo: escribes y <b>la app lo encuentra</b>.');
+
+  // Buscar «mari»
+  A('#campo', 4.6, 0.25, { borderColor: ['#3a3845', '#7c4dff'], boxShadow: ['0 0 0 0 rgba(124,77,255,0)', '0 0 0 5px rgba(124,77,255,.22)'] });
+  A('#caret', 4.6, 0.01, { opacity: [0, 1] });
+  escribe('#q', [[5.0, 'mari', 9], [12.65, ''], [12.9, 'crear cup', 13], [14.55, '']]);
+  cuadros.push(() => { $('#ph').style.opacity = $('#q').textContent ? 0 : 1; });
+  sale('#sugerencias', 5.0, { dur: 0.25 });
+  entra('#res-a', 5.4, { dy: -8, dur: 0.4 });
+  $$('#res-a .res').forEach((r, i) => entra(r, 5.5 + i * 0.1, { dy: 8, dur: 0.4 }));
+  A('#res-mariana', 7.35, 0.2, { backgroundColor: ['rgba(42,32,73,0)', '#2a2049'] });
+  sub(6.1, 8.0, 'Con 4 letras ya aparece todo: <b>cliente, ventas y avisos</b>.');
+
+  // Abrir la ficha
+  sale('#res-a', 8.0, { dur: 0.25 });
+  sale('#saludo', 8.0, { dur: 0.25 });
+  A('#zona', 8.1, 0.6, { top: ['230px', '-36px'] });
+  A('#caret', 8.1, 0.01, { opacity: [1, 0] });
+  A('#campo', 8.1, 0.3, { borderColor: ['#7c4dff', '#3a3845'], boxShadow: ['0 0 0 5px rgba(124,77,255,.22)', '0 0 0 0 rgba(124,77,255,0)'] });
+  entra('#hoja', 8.35);
+  sub(8.4, 11.3, 'La ficha lo dice <b>en frases</b>, y los botones están ahí mismo.');
+  entra('#toast1', 11.3, { dy: -14 });
+  sale('#toast1', 13.6);
+
+  // Una acción escrita: «crear cupón»
+  A('#caret', 12.5, 0.01, { opacity: [0, 1] });
+  A('#campo', 12.5, 0.25, { borderColor: ['#3a3845', '#7c4dff'], boxShadow: ['0 0 0 0 rgba(124,77,255,0)', '0 0 0 5px rgba(124,77,255,.22)'] });
+  funde('#hoja', 12.9, 1, 0.25, 0.3);
+  entra('#res-b', 13.4, { dy: -8, dur: 0.4 });
+  sub(11.9, 14.5, 'También sirve para hacer cosas: escribe <b>«crear cupón»</b> y listo.');
+  sale('#res-b', 14.55, { dur: 0.25 });
+  funde('#hoja', 14.55, 0.25, 0, 0.25);
+  A('#caret', 14.55, 0.01, { opacity: [1, 0] });
+  A('#campo', 14.55, 0.3, { borderColor: ['#7c4dff', '#3a3845'], boxShadow: ['0 0 0 5px rgba(124,77,255,.22)', '0 0 0 0 rgba(124,77,255,0)'] });
+  entra('#nuevo', 14.75);
+  escribe('#codigo', [[15.3, 'VERANO', 10]]);
+  entra('#explica', 16.0, { dy: 8 });
+  entra('#toast2', 17.0, { dy: -14 });
+  sub(14.9, 18.0, 'La app explica qué va a pasar <b>antes de que lo hagas</b>.');
+
+  cierre(18.4, 2, 'Un solo buscador', ['Escribe un nombre y ves todo de esa persona', 'Escribe lo que quieres hacer y lo haces', 'Sin menús ni páginas que aprender']);
+  cursor([
+    { t: 4.55, el: '#campo', clic: true, fx: 0.3 },
+    { t: 7.3, el: '#res-mariana', clic: true, fx: 0.25 },
+    { t: 11.05, el: '#reenviar', clic: true },
+    { t: 12.45, el: '#campo', clic: true, fx: 0.45 },
+    { t: 14.45, el: '#res-crear', clic: true, fx: 0.3 },
+    { t: 16.75, el: '#crear', clic: true, mov: 0.9 },
+  ], { hasta: 18.1 });
+}
+</script>
+</body>
+</html>

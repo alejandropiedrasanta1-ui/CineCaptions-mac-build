@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Propuesta 3 · Tres números</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .tablero { padding: 34px 56px 0; }
+  .cab h1 { font-size: 34px; font-weight: 800; }
+  .cab p { margin-top: 4px; font-size: 17px; color: var(--suave); }
+  .numeros { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 24px; }
+  .num { padding: 24px 28px; }
+  .num .etq { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; color: var(--suave); }
+  .num .valor { margin-top: 8px; font-size: 76px; font-weight: 800; line-height: 1; letter-spacing: -0.04em; }
+  .num .pie { margin-top: 12px; font-size: 16px; color: var(--suave); }
+  .num.problemas .valor { color: var(--peligro); }
+  .marco { position: absolute; top: 0; left: 0; border: 2px solid var(--violeta-c); border-radius: 12px; box-shadow: 0 0 0 4px rgba(124, 77, 255, 0.18); pointer-events: none; }
+  .detalle { position: relative; height: 382px; margin-top: 20px; }
+  .vista { position: absolute; inset: 0; padding: 26px 30px; }
+  .vista h2 { font-size: 22px; }
+  /* Dinero */
+  .dinero { display: grid; grid-template-columns: 1.25fr 1fr; gap: 40px; }
+  .barras { display: flex; align-items: flex-end; gap: 22px; height: 236px; margin-top: 26px; padding-bottom: 2px; border-bottom: 1px solid var(--borde-f); }
+  .barras div { flex: 1; display: grid; align-content: end; gap: 8px; height: 100%; text-align: center; }
+  .barras i { display: block; border-radius: 8px 8px 3px 3px; background: var(--sup2); border: 1px solid var(--borde-f); transform-origin: bottom; }
+  .barras .hoy i { background: linear-gradient(180deg, var(--violeta), var(--violeta-b)); border-color: transparent; }
+  .barras small { font-size: 14px; font-weight: 600; color: var(--suave); }
+  .meses { display: flex; gap: 22px; margin-top: 8px; }
+  .meses span { flex: 1; font-size: 14px; color: var(--tenue); text-align: center; }
+  .ventas { display: grid; gap: 4px; margin-top: 18px; }
+  .venta { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--borde); font-size: 17px; }
+  .venta .avatar { width: 40px; height: 40px; font-size: 14px; }
+  .venta small { display: block; font-size: 14px; color: var(--tenue); }
+  .venta b { margin-left: auto; font-size: 19px; }
+  /* Clientes */
+  .clientes p.grande { margin-top: 8px; font-size: 26px; font-weight: 700; }
+  .segmentos { display: flex; gap: 4px; height: 30px; margin-top: 22px; }
+  .segmentos span { border-radius: 6px; transform-origin: left; }
+  .leyenda { display: grid; gap: 12px; margin-top: 26px; }
+  .fila { display: flex; align-items: center; gap: 14px; font-size: 19px; }
+  .fila .punto { width: 14px; height: 14px; border-radius: 4px; }
+  .fila b { width: 56px; font-size: 22px; }
+  .fila .btn { margin-left: auto; }
+  /* Problemas */
+  .prob { display: flex; align-items: center; gap: 18px; padding: 20px 22px; background: var(--fondo); }
+  .prob h3 { font-size: 19px; }
+  .prob p { margin-top: 3px; font-size: 16px; color: var(--suave); }
+  .prob .btn { margin-left: auto; }
+  .problemas-lista { margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="ventana">
+  <div class="barra"><span class="logo"></span>CineCaptions Ventas<span class="ejemplo">Datos de ejemplo</span></div>
+  <div class="contenido">
+    <div class="tablero">
+      <div class="cab" id="cab"><h1>Diciembre</h1><p>Todo tu negocio en tres números</p></div>
+      <div class="numeros">
+        <div class="num tarjeta" id="n1"><div class="etq"><i data-i="dinero"></i>Ganaste este mes</div><div class="valor" id="v1">$0</div><div class="pie">43 ventas · $116 más que en noviembre</div></div>
+        <div class="num tarjeta" id="n2"><div class="etq"><i data-i="usuarios"></i>Clientes con licencia</div><div class="valor" id="v2">0</div><div class="pie">9 nuevos esta semana</div></div>
+        <div class="num tarjeta problemas" id="n3"><div class="etq"><i data-i="alerta"></i>Cosas por revisar</div><div class="valor" id="v3">0</div><div class="pie" id="pie3">1 pago en disputa · 1 error</div></div>
+        <div class="marco" id="marco"></div>
+      </div>
+      <div class="detalle tarjeta" id="detalle">
+        <div class="vista dinero" id="d-dinero">
+          <div>
+            <h2>Lo que ganaste, mes a mes</h2>
+            <div class="barras">
+              <div><small>$640</small><i style="height:102px"></i></div>
+              <div><small>$812</small><i style="height:130px"></i></div>
+              <div><small>$905</small><i style="height:145px"></i></div>
+              <div><small>$1,033</small><i style="height:165px"></i></div>
+              <div><small>$1,131</small><i style="height:181px"></i></div>
+              <div class="hoy"><small>$1,247</small><i style="height:200px"></i></div>
+            </div>
+            <div class="meses"><span>Jul</span><span>Ago</span><span>Sep</span><span>Oct</span><span>Nov</span><span>Dic</span></div>
+          </div>
+          <div>
+            <h2>Últimas ventas</h2>
+            <div class="ventas">
+              <div class="venta"><span class="avatar">ML</span><div>Mariana López<small>Hoy, 10:42</small></div><b>$29</b></div>
+              <div class="venta"><span class="avatar">CP</span><div>Carlos Andrés Pérez<small>Ayer, 18:05</small></div><b>$29</b></div>
+              <div class="venta"><span class="avatar">LF</span><div>Lucía Fernández<small>Ayer, 09:30 · con cupón</small></div><b>$23.20</b></div>
+            </div>
+          </div>
+        </div>
+        <div class="vista clientes" id="d-clientes">
+          <h2>Tus clientes</h2>
+          <p class="grande">De 142 clientes, 118 están al día.</p>
+          <div class="segmentos">
+            <span style="flex:118;background:var(--exito)"></span><span style="flex:19;background:var(--aviso)"></span><span style="flex:5;background:var(--borde-f)"></span>
+          </div>
+          <div class="leyenda">
+            <div class="fila"><span class="punto" style="background:var(--exito)"></span><b>118</b>tienen la versión más nueva (5.54)</div>
+            <div class="fila"><span class="punto" style="background:var(--aviso)"></span><b>19</b>usan una versión vieja<span class="btn prim chico"><i data-i="enviar"></i>Avisar a los 19</span></div>
+            <div class="fila"><span class="punto" style="background:var(--borde-f)"></span><b>5</b>todavía no abren la app</div>
+          </div>
+        </div>
+        <div class="vista" id="d-problemas">
+          <h2>Lo que necesita tu atención</h2>
+          <div class="problemas-lista">
+            <div class="ranura"><div class="prob tarjeta">
+              <span class="icono pe"><i data-i="dinero"></i></span>
+              <div><h3>Pago en disputa: Carlos Andrés Pérez ($29)</h3><p>Su banco está revisando el cobro. Mientras tanto, su licencia queda en pausa.</p></div>
+              <span class="btn">Ver la disputa</span>
+            </div></div>
+            <div class="ranura" id="r-error"><div class="prob tarjeta">
+              <span class="icono av"><i data-i="alerta"></i></span>
+              <div><h3>La app se cerró al exportar en Mac</h3><p>3 veces desde ayer, en 2 equipos con la versión 5.54.</p></div>
+              <span class="btn prim" id="resolver"><i data-i="check"></i>Marcar resuelto</span>
+            </div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="subs"></div>
+<div id="capa"></div>
+<script src="motor.js"></script>
+<script>
+const DURACION = 20.5;
+function escena() {
+  portada(3, 'Tres números', 'Dinero, clientes y problemas. Lo demás aparece solo si lo pides.');
+
+  // El marco que dice qué número está elegido: mide las tres tarjetas
+  const caja = s => $(s).getBoundingClientRect();
+  const base = caja('.numeros');
+  const pos = ['#n1', '#n2', '#n3'].map(s => caja(s));
+  const marco = $('#marco');
+  marco.style.width = pos[0].width + 'px';
+  marco.style.height = pos[0].height + 'px';
+  const x = i => `${pos[i].left - base.left}px 0`;
+
+  entra('#cab', 3.0);
+  ['#n1', '#n2', '#n3'].forEach((s, i) => entra(s, 3.1 + i * 0.12));
+  numero('#v1', [[3.3, 1.5, 0, 1247]], dolares);
+  numero('#v2', [[3.4, 1.4, 0, 142]]);
+  numero('#v3', [[3.5, 1.0, 0, 2], [15.3, 0.4, 2, 1]]);
+  texto('#pie3', [[0, '1 pago en disputa · 1 error'], [15.3, '1 pago en disputa']]);
+  entra('#detalle', 3.6);
+  A(marco, 3.7, 0.4, { opacity: [0, 1] });
+  A(marco, 0, 0.01, { translate: [x(0), x(0)] });
+  $$('#d-dinero .barras i').forEach((b, i) => A(b, 3.9 + i * 0.08, 0.6, { scale: ['1 0', '1 1'] }));
+  $$('#d-dinero .barras small').forEach((b, i) => funde(b, 4.2 + i * 0.08, 0, 1));
+  $$('#d-dinero .venta').forEach((v, i) => entra(v, 4.4 + i * 0.12, { dy: 10 }));
+  sub(3.5, 6.4, 'Tres números grandes: <b>dinero, clientes y problemas</b>. Se entiende de un vistazo.');
+  sub(6.6, 8.6, 'Debajo, el detalle del número elegido: aquí, <b>cómo van las ventas</b>.');
+
+  // Clientes
+  A(marco, 9.05, 0.45, { translate: [x(0), x(1)] });
+  sale('#d-dinero', 9.05, { dur: 0.25 });
+  entra('#d-clientes', 9.25, { dy: 10 });
+  $$('#d-clientes .segmentos span').forEach((s, i) => A(s, 9.45 + i * 0.15, 0.6, { scale: ['0 1', '1 1'] }));
+  sub(9.2, 11.8, 'Clientes: <b>cuántos están al día</b> y a cuántos conviene avisar.');
+
+  // Problemas
+  A(marco, 12.15, 0.45, { translate: [x(1), x(2)] });
+  sale('#d-clientes', 12.15, { dur: 0.25 });
+  entra('#d-problemas', 12.35, { dy: 10 });
+  sub(12.3, 14.8, 'Problemas: solo lo que <b>necesita tu atención</b>, explicado en una frase.');
+  colapsa('#r-error', 15.05);
+  sub(15.1, 17.4, 'Al resolver algo, <b>el número baja solo</b>.');
+
+  cierre(17.8, 3, 'Tres números', ['Se entiende de un vistazo', '3 secciones en lugar de 7', 'El detalle aparece abajo, sin cambiar de página']);
+  cursor([
+    { t: 8.95, el: '#n2', clic: true, fy: 0.4, mov: 1 },
+    { t: 12.05, el: '#n3', clic: true, fy: 0.4 },
+    { t: 14.75, el: '#resolver', clic: true, mov: 1 },
+  ], { hasta: 17.4, inicio: { x: 1300, y: 760 } });
+}
+</script>
+</body>
+</html>
