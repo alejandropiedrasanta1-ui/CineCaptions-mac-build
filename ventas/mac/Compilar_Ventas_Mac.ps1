@@ -35,7 +35,7 @@ if (-not $SoloDescargar) {
     }
     Nativo { git -C $espejo pull -q --rebase }
     $destino = Join-Path $espejo 'ventas'
-    robocopy $programa $destino /MIR /XD build capturas capturas_mac instalador __pycache__ 'WEB CINECAPTIONS' `
+    robocopy $programa $destino /MIR /XD build capturas capturas_mac instalador __pycache__ propuestas_interfaz 'WEB CINECAPTIONS' `
         /XF *.exe *.dmg 'CineCaptions Ventas.spec' construir_instalador.ps1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy falló ($LASTEXITCODE)" }
     Set-Content -Path (Join-Path $destino '.gitattributes') -Value '*.sh text eol=lf' -Encoding ASCII

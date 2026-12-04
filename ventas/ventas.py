@@ -87,7 +87,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from logo_ventas import icono_app, pixmap_logo   # ícono verde propio: no se confunde con el de CineCaptions
 
 APP = 'CineCaptions Ventas'
-VERSION = '2.13'   # (2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
+VERSION = '2.14'   # (2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
 API_POR_DEFECTO = 'https://cinecaptions.shop/pagos/admin.php'
 # 2.12: los productos que se ven con esta app (Configuración › Producto). Cada uno con su admin.php; la clave es la misma.
 PRODUCTOS = {'cinecaptions': ('CineCaptions', API_POR_DEFECTO),
@@ -2687,10 +2687,19 @@ class VentanaInstalando(QDialog):
 
     def fallo(self, texto):
         self.titulo.setText('No se pudo terminar')
+        self.titulo.setStyleSheet(f'color: {PELIGRO}')
         self.detalle.setText(texto)
         self.barra.hide()
         self.cerrable = True
         self.btn_cerrar.show()
+        self._al_alto()
+
+    def _al_alto(self):
+        """2.14: el alto que pide el texto (en dos renglones quedaba cortado: la ventanita no crecía sola)."""
+        lay = self.layout()
+        lay.activate()
+        alto = lay.totalHeightForWidth(self.width()) if lay.hasHeightForWidth() else lay.totalSizeHint().height()
+        self.resize(self.width(), max(alto, self.minimumSizeHint().height()))
 
     def closeEvent(self, evento):
         if not self.cerrable:   # (a medias, no: una copia cortada no sirve)

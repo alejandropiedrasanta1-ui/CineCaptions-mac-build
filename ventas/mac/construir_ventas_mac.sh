@@ -151,6 +151,10 @@ echo "    La app copiada se ve a los $($PY -c "import time; print(f'{time.time()
 rm -rf "$APPS"
 echo "    OK: doble clic en la app del .dmg la copia a Aplicaciones y la copia expulsa el .dmg"
 # Solo para mirarla: la pantalla de esta Mac con el .dmg abierto en el Finder (sin AppleScript). Si la Mac de GitHub no deja, nada.
+# (2.14: antes se cierra el servidor de prueba; si no, el aviso de macOS «Allow Python to find devices on local networks?» de
+# ese servidor tapaba la ventana del .dmg en la captura. No tiene que ver con la app: en tu Mac nunca sale)
+kill $SRV 2>/dev/null || true
+sleep 2
 (
     hdiutil attach "$DMG" > /dev/null 2>&1 || exit 0
     VOL="/Volumes/CineCaptions Ventas $VMS"
