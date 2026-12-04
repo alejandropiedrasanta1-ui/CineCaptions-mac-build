@@ -951,6 +951,11 @@ FALTA_SERVIDOR = 'Esto necesita el servidor nuevo: falta subir pagos/admin.php.'
 PRODUCTO_ACTUAL = 'cinecaptions'   # (lo pone la ventana: el producto que se ve)
 
 
+def nombre_producto_actual():
+    """El nombre del programa que se ve (2.16: los avisos de «vacío» decían CineCaptions en todos)."""
+    return PRODUCTOS.get(PRODUCTO_ACTUAL, PRODUCTOS['cinecaptions'])[0]
+
+
 def falta_servidor():
     """Lo que se dice cuando el servidor no conoce una acción. 2.14: con Tráiler, CineSlide o Reservas no hay que «subir
     pagos/admin.php» (esos servidores simplemente no tienen todo lo de CineCaptions): se dice eso, sin mandar a subir nada."""
@@ -4626,7 +4631,7 @@ class PlanVersiones(QFrame):
                                      + ' Vuelve a intentarlo con «Actualizar» en un rato.')
             self._poner_accion(anunciar, 'Puedes anunciar una versión escribiéndola a mano.', True, primario=False)
         elif not activos:
-            self._frase('Todavía ningún cliente activó CineCaptions', TEXTO_SUAVE)
+            self._frase(f'Todavía ningún cliente activó {nombre_producto_actual()}', TEXTO_SUAVE)
             self.lbl_detalle.setText('Cuando alguien active su licencia, aquí vas a ver qué versión usa y si hace falta '
                                      'avisarle que actualice.')
             self._poner_accion(anunciar, '', True, primario=False)
@@ -7026,6 +7031,7 @@ class DialogoLicencia(QDialog):
     def __init__(self, parent, crear=None, producto='cinecaptions'):
         super().__init__(parent)
         self._crear = crear
+        self._producto_visto = producto   # (2.16: si la licencia es de otro programa, el detalle dice cómo verla)
         self.clave_creada = self.producto_creado = self.pedido_creado = None
         self.setWindowTitle('Crear licencia')
         self.setModal(True)
@@ -7157,8 +7163,10 @@ class DialogoLicencia(QDialog):
         nombre = PRODUCTOS[producto][0]
         self.clave.setText(clave)
         QGuiApplication.clipboard().setText(clave)
+        donde = ('' if producto == self._producto_visto else
+                 f' Para verla: Configuración › Producto › {nombre}.')
         self.detalle.setText(f'Licencia de {nombre} lista y ya copiada: pégala donde quieras. '
-                             f'Quedó en Ventas de {nombre} como regalada ({EQUIPOS_REGALO} computadoras).')
+                             f'Quedó en Ventas de {nombre} como regalada ({EQUIPOS_REGALO} computadoras).{donde}')
         self.texto.setText('Si quieres otra, elige el programa y vuelve a generar.')
         self.resultado.show()
         self.btn_cerrar.setText('Listo')
@@ -10530,7 +10538,7 @@ class VentanaPrincipal(QMainWindow):
         elif self.versiones is None:
             mensaje = 'Cargando clientes…'
         elif not todos:
-            mensaje = 'Todavía ningún cliente activó el programa.'
+            mensaje = f'Todavía ningún cliente activó {nombre_producto_actual()}.'
         elif buscado:
             mensaje = f'Ningún cliente coincide con «{self.buscar_fichas.text().strip()}».'
         else:
@@ -10842,7 +10850,7 @@ class VentanaPrincipal(QMainWindow):
             politica = p.sizePolicy()
             politica.setHorizontalPolicy(p._politica_h if i == self._indices[pagina] else QSizePolicy.Policy.Ignored)
             p.setSizePolicy(politica)
-        self.lbl_titulo.setText(TITULOS.get(padre) or next(texto for clave, _i, texto in PAGINAS if clave == padre))
+        self._poner_titulo_pagina(padre)
         self.lbl_sub.poner(self._subtitulo(pagina))
         hijas = SUBPAGINAS.get(padre)
         self.lbl_sub.setVisible(not hijas)
@@ -11513,7 +11521,7 @@ class VentanaPrincipal(QMainWindow):
         clientes = agrupar_versiones(r['equipos'], ultima)
         self._recargar(self.tabla_ver, self.modelo_ver, clientes)
         self.grafica_versiones.poner(r['por_version'], ultima)
-        self.tabla_ver.mensaje_vacio = 'Todavía ningún cliente activó CineCaptions.'
+        self.tabla_ver.mensaje_vacio = f'Todavía ningún cliente activó {nombre_producto_actual()}.'
         cuenta = contar_estados([c for c in clientes if c['licencia_estado'] == 'activa'], self.modelo_ver)
         self.filtro_ver.contar('todos', len(clientes))
         for valor in ('desactualizado', 'al_dia', 'sin_datos'):
@@ -11981,7 +11989,7 @@ class VentanaPrincipal(QMainWindow):
                      'sin_datos': 'De todos tus clientes se sabe qué versión usan.'}
         if self.modelo_ver.rowCount():
             self.tabla_ver.mensaje_vacio = (f'No se encontraron clientes para «{self.buscar_ver.text().strip()}».' if texto
-                                            else vacio_ver.get(estado, 'Todavía ningún cliente activó CineCaptions.'))
+                                            else vacio_ver.get(estado, f'Todavía ningún cliente activó {nombre_producto_actual()}.'))
         if self.modelo_av.rowCount():
             self.tabla_av.mensaje_vacio = (f'No se encontraron avisos para «{self.buscar_av.text().strip()}».' if texto_av
                                            else 'No hay avisos con este filtro.')
@@ -13089,9 +13097,22 @@ class VentanaPrincipal(QMainWindow):
         nombre = PRODUCTOS[self.config.producto][0]
         self.setWindowTitle(APP if self.config.producto == 'cinecaptions' else f'{APP} · {nombre}')
         if hasattr(self, 'lbl_sub'):   # (el subtítulo nombra el producto: cambia con él)
+            self._poner_titulo_pagina(pagina_visible(self.pagina))
             self.lbl_sub.poner(self._subtitulo(self.pagina))
             for clave, b in self.btn_sub.items():
                 b.setToolTip(self._subtitulo(clave))
+
+    def _poner_titulo_pagina(self, padre):
+        """El título de la página y, si no es CineCaptions, el programa que se ve («Clientes · CineSlide»). 2.16: el dueño
+        creó una licencia de CineSlide, la app pasó a CineSlide y creyó que sus clientes ya no cargaban."""
+        texto = TITULOS.get(padre) or next(t for clave, _i, t in PAGINAS if clave == padre)
+        producto = self.config.producto
+        if producto != 'cinecaptions':
+            texto = (f'{html.escape(texto)} <span style="color:{VIOLETA_CLARO}; font-weight:500">· '
+                     f'{html.escape(PRODUCTOS[producto][0])}</span>')
+        self.lbl_titulo.setText(texto)
+        self.lbl_titulo.setToolTip('' if producto == 'cinecaptions' else
+                                   f'Estás viendo {PRODUCTOS[producto][0]}. Cambia de programa en Configuración › Producto.')
 
     def _subtitulo(self, pagina):
         """El subtítulo de la página con el nombre del producto que se ve (y el prefijo de sus claves, si se sabe)."""
@@ -13345,13 +13366,8 @@ class VentanaPrincipal(QMainWindow):
         self._dialogo_lic = d
         d.exec()
         self._dialogo_lic = None
-        if d.producto_creado and d.producto_creado != self.config.producto:
-            # (que la vea en SU registro de ventas, elegida, sin búsqueda ni filtro que la escondan)
-            self.buscar_v.clear()
-            self.filtro.setCurrentIndex(max(0, self.filtro.findData('')))
-            self.ir_a('ventas')
-            self.cambiar_producto(d.producto_creado)
-            self._venta_a_elegir = d.pedido_creado
+        # (2.16: ya NO se cambia sola al programa de la licencia: el dueño quedó en CineSlide sin darse cuenta y creyó que
+        # sus clientes no cargaban. La de otro programa queda en las Ventas de ese programa; el diálogo dice cómo verla.)
 
     def _crear_licencia_en(self, producto, al_terminar):
         """Crea una licencia regalada (sin correo ni nombre) en el admin.php de ese producto. al_terminar(clave, None) si

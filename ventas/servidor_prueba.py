@@ -1900,6 +1900,7 @@ class Manejador(BaseHTTPRequestHandler):
 
     def _responder(self, codigo, datos, accion='', cabeceras=None):
         cuerpo = json.dumps(datos, ensure_ascii=False).encode('utf-8')
+        self._descontar()
         self.send_response(codigo)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(cuerpo)))
@@ -1919,11 +1920,19 @@ class Manejador(BaseHTTPRequestHandler):
         with srv.candado_cuenta:   # cuántas peticiones hay en curso a la vez (la app manda de una en una)
             srv.en_curso += 1
             srv.max_en_curso = max(srv.max_en_curso, srv.en_curso)
+        self._en_cuenta = True
         try:
             self._post()
         finally:
-            with srv.candado_cuenta:
-                srv.en_curso -= 1
+            self._descontar()
+
+    def _descontar(self):
+        """Sale de «en curso» ANTES de mandar la respuesta: si no, en una máquina lenta (la Mac de GitHub) la siguiente
+        petición de la cola llegaba antes de que este hilo bajara la cuenta y se veían 2 «a la vez» que no lo eran."""
+        if getattr(self, '_en_cuenta', False):
+            self._en_cuenta = False
+            with self.server.candado_cuenta:
+                self.server.en_curso -= 1
 
     def _post(self):
         srv = self.server
@@ -1951,6 +1960,7 @@ class Manejador(BaseHTTPRequestHandler):
             return self._responder(codigo, respuesta, 'equipo.php', cabeceras)
         srv.claves_recibidas.append(self.headers.get('X-Admin-Clave'))
         if srv.redirigir:
+            self._descontar()
             self.send_response(302)
             self.send_header('Location', srv.redirigir)
             self.send_header('Content-Length', '0')
@@ -1981,6 +1991,7 @@ class Manejador(BaseHTTPRequestHandler):
                 contenido = srv.app_contenidos.get(str(entrada.get('plataforma') or ''))
                 if contenido is None:
                     return self._responder(404, {'error': 'No hay una versión para este equipo.'}, accion)
+                self._descontar()
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/octet-stream')
                 self.send_header('Content-Length', str(len(contenido)))

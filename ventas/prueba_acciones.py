@@ -2964,8 +2964,12 @@ def prueba_isla():
     w.cambiar_producto('trailer')
     revisar(w.api_url == v.PRODUCTOS['trailer'][1] and 'Tráiler automático' in w.windowTitle()
             and w.config.producto == 'trailer', 'Producto › Tráiler automático: su admin.php y el título')
+    # 2.16: el título de la página dice qué programa se ve, y los avisos de «vacío» nombran ese programa
+    revisar('Tráiler automático' in w.lbl_titulo.text() and 'Tráiler automático' in v.nombre_producto_actual()
+            and 'Producto' in w.lbl_titulo.toolTip(), f'en Tráiler, el título de la página lo dice ({w.lbl_titulo.text()})')
     w.cambiar_producto('cinecaptions')
-    revisar(w.config.producto == 'cinecaptions' and w.windowTitle() == v.APP, 'volver a CineCaptions deja el título de siempre')
+    revisar(w.config.producto == 'cinecaptions' and w.windowTitle() == v.APP and 'Tráiler' not in w.lbl_titulo.text()
+            and v.nombre_producto_actual() == 'CineCaptions', 'volver a CineCaptions deja el título de siempre')
     w.api_url = api_antes
     if w.cliente:
         w.usar_clave(w.cliente.clave)
@@ -3344,7 +3348,8 @@ def prueba_crear_licencia():
         n = w.modelo_v.buscar('licencia_id', nueva['id'])[0]
         col = next(i for i, (cl, _t, _a) in enumerate(v.ModeloVentas.COLUMNAS) if cl == 'monto')
         revisar(w.modelo_v.data(w.modelo_v.index(n, col), v.ROL_SEGUNDA) == 'Regalada', 'en Ventas, «Regalada» debajo del monto')
-        # Para otro programa: va al servidor de ese programa y, al cerrar, lleva a SUS ventas con la nueva elegida
+        # Para otro programa: va al servidor de ese programa; 2.16: al cerrar NO se cambia de programa (el dueño quedó en
+        # CineSlide sin darse cuenta y creyó que sus clientes no cargaban): el diálogo dice cómo verla
         srv3, url3 = servidor()
         otros = {'trailer': url3, 'cineslide': url2}   # (el de CineSlide hace de servidor que aún no sabe crear licencias)
         w._api_de_producto = lambda p: otros.get(p, url)
@@ -3353,19 +3358,19 @@ def prueba_crear_licencia():
         objetivo[0] = 'trailer'
         licencias_aqui, licencias_alla = len(datos.licencias), len(srv3.datos.licencias)
         w.crear_licencia()
-        esperar(lambda: quieto(w) and cambios, 'crear la licencia de otro programa')
+        esperar(lambda: quieto(w) and vistos[-1].clave_creada, 'crear la licencia de otro programa')
         otra = srv3.datos.licencias[-1]
         revisar(len(srv3.datos.licencias) == licencias_alla + 1 and len(datos.licencias) == licencias_aqui
                 and vistos[-1].clave_creada == otra['clave'] and otra['clave'].startswith('CC-')
-                and v.QGuiApplication.clipboard().text() == otra['clave'] and cambios == ['trailer']
-                and w._venta_a_elegir == srv3.datos.pedidos[-1]['id'] and w.pagina == 'ventas',
-                'otro programa: queda en SU servidor, la clave sale y se copia, y lleva a sus ventas con la nueva elegida')
+                and v.QGuiApplication.clipboard().text() == otra['clave'] and cambios == []
+                and 'Configuración › Producto › Tráiler automático' in vistos[-1].detalle.text(),
+                'otro programa: queda en SU servidor, la clave sale y se copia, NO cambia de programa y dice cómo verla')
         objetivo[0] = 'cineslide'
         w._venta_a_elegir = None
         w.crear_licencia()
         d = vistos[-1]
         revisar(not d.error.isHidden() and d.error.text() == v.falta_servidor_licencias('cineslide') and not d.clave_creada
-                and w._sin_crear_licencia == {'cineslide'} and len(cambios) == 1,
+                and w._sin_crear_licencia == {'cineslide'} and not cambios,
                 'si ese servidor no sabe crear licencias: lo dice en el diálogo (cuál y qué subir) y no cambia de programa')
         objetivo[0] = 'cinecaptions'
         antes = srv.acciones_recibidas.count('licencia_crear')
