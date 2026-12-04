@@ -1546,16 +1546,18 @@ def atender(datos, entrada):
         nombre = _saneado(entrada.get('nombre') or '')
         if entrada.get('nombre') is not None and not isinstance(entrada['nombre'], str) or len(nombre) > 190:
             return 400, {'error': 'El nombre no es válido: puede tener hasta 190 caracteres.'}
-        correo = _valido(entrada.get('correo'))
-        if correo is None:
-            return 400, {'error': 'Escribe un correo válido: ahí le llega la clave.'}
+        # (app 2.15: el correo es opcional; sin correo la licencia es solo la clave, para darla a mano, y no se manda nada)
+        sin_correo = entrada.get('correo') in (None, '')
+        correo = None if sin_correo else _valido(entrada.get('correo'))
+        if correo is None and not sin_correo:
+            return 400, {'error': 'El correo no es válido.'}
         limite = 2 if entrada.get('limite') in (None, '') else _entero(entrada.get('limite'))
         if not 1 <= limite <= 10:
             return 400, {'error': 'El límite tiene que ser de 1 a 10 computadoras.'}
         nota = _saneado(entrada.get('nota') or '', True)
         if entrada.get('nota') is not None and not isinstance(entrada['nota'], str) or len(nota) > 2000:
             return 400, {'error': 'La nota es muy larga: el máximo son 2000 caracteres.'}
-        enviar = 'enviar_correo' not in entrada or _filtro_bool(entrada['enviar_correo'])
+        enviar = correo is not None and ('enviar_correo' not in entrada or _filtro_bool(entrada['enviar_correo']))
         lid = len(datos.licencias) + 1
         lic = {'id': lid, 'clave': _clave(f'regalo:{lid}:{correo}'), 'estado': 'activa', 'limite': limite, 'correo': correo,
                'nombre': nombre or None, 'creada': _f(ahora), 'nota': nota or None, 'nota_fecha': _f(ahora) if nota else None}
@@ -1567,7 +1569,8 @@ def atender(datos, entrada):
                               'correo_enviado': 1 if enviado else 0, 'creado': _f(ahora), 'pagado': _f(ahora),
                               'eliminada': None, 'cupon_id': None, 'cupon': None, 'descuento': None})
         datos.anotar('licencia_crear', lid, 'Licencia creada desde la app',
-                     f"Para {correo} · {limite} {'computadora' if limite == 1 else 'computadoras'} · "
+                     (f'Para {correo}' if correo else 'Sin correo (la clave se da a mano)')
+                     + f" · {limite} {'computadora' if limite == 1 else 'computadoras'} · "
                      + ('sin mandar correo' if not enviar else 'clave enviada por correo' if enviado
                         else 'no se pudo enviar el correo') + '.', pid)
         return 200, {'ok': True, 'licencia': _como_pdo(dict(lic)), 'pedido_id': pid, 'correo_enviado': enviado}

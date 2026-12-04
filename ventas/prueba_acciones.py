@@ -3235,117 +3235,144 @@ def prueba_crear_licencia():
             and datos.pedidos[-1]['correo_enviado'] == 0, 'sin mandar correo: 2 equipos, sin nombre, correo_enviado None')
     r = c.licencia_crear(servidor_prueba.CORREO_QUE_FALLA)
     revisar(r['licencia']['clave'] and r['correo_enviado'] is False, 'si el correo rebota, la licencia queda igual')
-    for malos, codigo in (({'correo': 'no-es-correo'}, 400), ({'correo': ''}, 400), ({'correo': 'a@example.com', 'limite': 0}, 400),
+    # 2.15 (el dueño: «solo escoger el programa y que me dé la clave»): sin correo ni nombre
+    r = c.licencia_crear()
+    ped = datos.pedidos[-1]
+    revisar(re.fullmatch(r'CC(-[A-Z2-9]{4}){4}', r['licencia']['clave'] or '') and r['licencia']['correo'] is None
+            and r['licencia']['nombre'] is None and r['licencia']['limite'] == v.EQUIPOS_REGALO and r['correo_enviado'] is None
+            and ped['correo'] is None and ped['estado'] == 'pagado' and ped['monto'] == 0 and ped['correo_enviado'] == 0
+            and 'Sin correo' in datos.cambios[-1]['detalle'],
+            'sin correo: solo la clave, 2 equipos, venta de $0 sin correo y anotada «Sin correo»')
+    venta = next(x for x in c.ventas() if x['licencia_id'] == r['licencia']['id'])
+    revisar(v.venta_regalada(venta) and v.ModeloVentas()._cliente(venta) == 'Licencia regalada',
+            'en Ventas, la sin nombre ni correo se llama «Licencia regalada»')
+    for malos, codigo in (({'correo': 'no-es-correo'}, 400), ({'correo': 'a@example.com', 'limite': 0}, 400),
                           ({'correo': 'a@example.com', 'limite': 11}, 400),
                           ({'correo': 'a@example.com', 'nombre': 'x' * 191}, 400),
                           ({'correo': 'a@example.com', 'nota': 'x' * 2001}, 400)):
         e = error_de(lambda m=malos: c.llamar('licencia_crear', **m))
         revisar(e is not None and e.codigo == codigo, f'licencia_crear {str(malos)[:60]}: {codigo}')
     hist = [x['titulo'] for x in datos.cambios if x['accion'] == 'licencia_crear']
-    revisar(len(hist) == 3 and all(t == 'Licencia creada desde la app' for t in hist), 'cada licencia creada queda anotada')
+    revisar(len(hist) == 4 and all(t == 'Licencia creada desde la app' for t in hist), 'cada licencia creada queda anotada')
     e = error_de(lambda: v.ClienteApi(url, servidor_prueba.CLAVE, solo_lectura=True).licencia_crear('b@example.com'))
     revisar(e is not None and e.codigo == 0 and 'licencia_crear' in v.ACCIONES_QUE_CAMBIAN, 'en modo captura no se crean licencias')
     srv2, url2 = servidor(sin_crear_licencia=True)
     e = error_de(lambda: v.ClienteApi(url2, servidor_prueba.CLAVE).licencia_crear('b@example.com'))
-    revisar(e is not None and e.desconocida and len(srv2.datos.licencias) == len(datos.licencias) - 3,
+    revisar(e is not None and e.desconocida and len(srv2.datos.licencias) == len(datos.licencias) - 4,
             'admin.php de antes: «Acción desconocida» y no crea nada')
 
-    # El diálogo
+    # El diálogo (2.15): solo el programa y «Generar»; la clave sale ahí mismo, ya copiada
     aplicacion()
-    d = v.DialogoLicencia(None, producto='cinecaptions')
+    llamadas = []
+    d = v.DialogoLicencia(None, crear=lambda p, fin: llamadas.append((p, fin)), producto='cinecaptions')
+    d.show()
     revisar(list(d.programa.botones) == list(v.PRODUCTOS) and d.datos()['producto'] is None
-            and not any(b.isChecked() for b in d.programa.botones.values()) and d.btn_crear.text().strip() == 'Crear licencia'
-            and d._problema()[1] is d.programa.botones['cinecaptions'] and 'programa' in d._problema()[0],
-            'el programa: los 4 y NINGUNO elegido de entrada (aunque se vea CineCaptions); sin elegirlo no deja crear')
+            and not any(b.isChecked() for b in d.programa.botones.values()) and d.btn_crear.text().strip() == 'Generar licencia'
+            and not d.btn_crear.isEnabled() and not hasattr(d, 'correo') and not hasattr(d, 'nombre'),
+            'el diálogo: los 4 programas, NINGUNO elegido, sin correo ni nombre, y sin programa no deja generar')
+    d.generar()
+    revisar(not llamadas, 'sin programa, «Generar» no hace nada')
     d.programa.botones['cineslide'].click()
-    revisar(d.datos()['producto'] == 'cineslide' and d.btn_crear.text().strip() == 'Crear licencia de CineSlide (CS-…)',
-            'al tocar CineSlide: el botón dice el programa y con qué empieza la clave')
-    revisar(d.limite.text() == '2' and d.enviar.isChecked() and d._problema()[1] is d.correo, 'el diálogo: 2 equipos, con correo, pide el correo')
-    d.correo.setText(' pepe@example.com ')
-    d.nombre.setText('  Pepe   Pérez ')
-    d.limite.setText('0')
-    revisar(d._problema()[1] is d.limite, 'con 0 computadoras no deja')
-    d.limite.setText('4')
-    d.enviar.setChecked(False)
-    d.elegir_programa('cinecaptions')
-    revisar(d._problema() == (None, None) and d.datos() == {'producto': 'cinecaptions', 'correo': 'pepe@example.com',
-                                                            'nombre': 'Pepe Pérez', 'limite': 4, 'nota': None,
-                                                            'enviar_correo': False}, 'datos() del diálogo')
+    revisar(d.datos()['producto'] == 'cineslide' and d.btn_crear.isEnabled()
+            and d.btn_crear.text().strip() == 'Generar licencia de CineSlide (CS-…)',
+            'al tocar CineSlide: se puede generar y el botón dice el programa y con qué empieza la clave')
+    d.btn_crear.click()
+    revisar(len(llamadas) == 1 and llamadas[0][0] == 'cineslide' and not d.btn_crear.isEnabled()
+            and 'Generando' in d.btn_crear.text() and not d.btn_cerrar.isEnabled(), 'al generar: va para CineSlide y espera')
+    d.reject()
+    revisar(d.isVisible(), 'mientras se genera no se cierra (la clave tiene que verse)')
+    llamadas[0][1](None, 'No hay conexión con el servidor.')
+    revisar(d.error.isVisible() and 'conexión' in d.error.text() and d.btn_crear.isEnabled() and not d.resultado.isVisible(),
+            'si falla: lo dice en el diálogo y deja intentar otra vez')
+    d.btn_crear.click()
+    llamadas[1][1]('CS-ABCD-EFGH-JKLM-NPQR', None)
+    revisar(not d.error.isVisible() and d.resultado.isVisible() and d.clave.text() == 'CS-ABCD-EFGH-JKLM-NPQR'
+            and v.QGuiApplication.clipboard().text() == 'CS-ABCD-EFGH-JKLM-NPQR' and 'Ventas de CineSlide' in d.detalle.text()
+            and d.btn_cerrar.text() == 'Listo' and d.producto_creado == 'cineslide',
+            'si sale: la clave grande en el diálogo, ya copiada, y dice que quedó en Ventas de CineSlide')
+    v.QGuiApplication.clipboard().setText('otra cosa')
+    d.btn_copiar.click()
+    revisar(v.QGuiApplication.clipboard().text() == 'CS-ABCD-EFGH-JKLM-NPQR', '«Copiar» la vuelve a copiar')
+    d.reject()
+    revisar(d.result() == v.QDialog.DialogCode.Accepted, 'con la clave ya creada, cerrar es «Listo»')
     d.deleteLater()
 
-    # La ventana: «Crear licencia» en Ventas
+    # La ventana: «Crear licencia» en Ventas, con el diálogo de verdad (exec sin bloquear: toca el programa y «Generar»)
     w = ventana(url, mostrar=True)
     w.ir_a('ventas')
     esperar(lambda: quieto(w), 'ventas')
     revisar(w.btn_crear_licencia.isVisible() and w.btn_crear_licencia.isEnabled(), 'Ventas: el botón «Crear licencia»')
-    pedido_dialogo = {'correo': 'luis@example.com', 'nombre': 'Luis Regalo', 'limite': 2, 'nota': None, 'enviar_correo': True}
-    w._dialogo_licencia = lambda: type('D', (), {'datos': lambda self: dict(pedido_dialogo)})()
-    w.buscar_v.setText('nadie-se-llama-asi')
-    esperar(lambda: quieto(w), 'buscar')
-    antes = srv.acciones_recibidas.count('licencia_crear')
-    w.crear_licencia()
-    w.crear_licencia()   # (otro clic mientras va: no se manda dos veces)
-    esperar(lambda: quieto(w) and (w._fila_actual(w.tabla_v) or {}).get('correo') == 'luis@example.com', 'crear la licencia')
-    nueva = datos.licencias[-1]
-    fila = w._fila_actual(w.tabla_v)
-    revisar(srv.acciones_recibidas.count('licencia_crear') == antes + 1 and nueva['nombre'] == 'Luis Regalo'
-            and fila['clave'] == nueva['clave'] and not w.buscar_v.text(),
-            'crear: una sola vez, sin la búsqueda que la escondía, y elegida en Ventas')
-    revisar(v.QGuiApplication.clipboard().text() == nueva['clave'] and nueva['clave'] in w.aviso.texto.text()
-            and 'luis@example.com' in w.aviso.texto.text(), f'la clave queda copiada y el aviso lo dice ({w.aviso.texto.text()})')
-    n = w.modelo_v.buscar('licencia_id', nueva['id'])[0]
-    col = next(i for i, (cl, _t, _a) in enumerate(v.ModeloVentas.COLUMNAS) if cl == 'monto')
-    revisar(w.modelo_v.data(w.modelo_v.index(n, col), v.ROL_SEGUNDA) == 'Regalada'
-            and 'regalada' in w.modelo_v.data(w.modelo_v.index(n, col), v.Qt.ItemDataRole.ToolTipRole),
-            'en Ventas, «Regalada» debajo del monto')
-    pedido_dialogo['correo'] = servidor_prueba.CORREO_QUE_FALLA
-    w.mensajes.clear()
-    w.crear_licencia()
-    esperar(lambda: quieto(w) and w.mensajes, 'crear con un correo que rebota')
-    revisar(w.mensajes[-1][0] == 'Licencia creada, pero sin correo' and datos.licencias[-1]['clave'] in w.mensajes[-1][1],
-            'si el correo no sale, lo dice y da la clave')
-    # Para otro programa: va al servidor de ese programa (aquí, otro servidor de prueba) y no toca las ventas que se ven
-    srv3, url3 = servidor()
-    otros = {'trailer': url3, 'cineslide': url2}   # (el de CineSlide hace de servidor que aún no sabe crear licencias)
-    w._api_de_producto = lambda p: otros.get(p, url)
-    pedido_dialogo.update(producto='trailer', correo='marta@example.com', nombre='Marta Tráiler')
-    licencias_aqui, filas_aqui, licencias_alla = len(datos.licencias), w.modelo_v.rowCount(), len(srv3.datos.licencias)
-    w.mensajes.clear()
-    w.crear_licencia()
-    esperar(lambda: quieto(w) and len(srv3.datos.licencias) == licencias_alla + 1, 'crear la licencia de otro programa')
-    otra = srv3.datos.licencias[-1]
-    revisar(otra['correo'] == 'marta@example.com' and len(datos.licencias) == licencias_aqui
-            and w.modelo_v.rowCount() == filas_aqui and not w.mensajes,
-            'otro programa: la licencia queda en SU servidor y las ventas que se ven no cambian')
-    revisar(v.QGuiApplication.clipboard().text() == otra['clave'] and 'Tráiler automático' in w.aviso.texto.text(),
-            f'la clave queda copiada y el aviso nombra el programa ({w.aviso.texto.text()})')
-    pedido_dialogo['producto'] = 'cineslide'
-    w.crear_licencia()
-    esperar(lambda: quieto(w) and w.mensajes, 'crear en un programa cuyo servidor no sabe')
-    revisar(w.mensajes[-1] == ('No se pudo crear la licencia de CineSlide', v.falta_servidor_licencias('cineslide'))
-            and 'cineslide/pagos/' in w.mensajes[-1][1] and w._sin_crear_licencia == {'cineslide'},
-            'si ese servidor no sabe crear licencias: dice cuál y qué subir')
-    pedido_dialogo['producto'] = 'cinecaptions'
-    w.mensajes.clear()
-    antes = srv.acciones_recibidas.count('licencia_crear')
-    w.crear_licencia()
-    esperar(lambda: quieto(w), 'crear otra vez en el que se ve')
-    revisar(srv.acciones_recibidas.count('licencia_crear') == antes + 1 and not w.mensajes,
-            'el programa que no sabe no frena a los demás')
-    w.close()
-    w2 = ventana(url2, mostrar=True)
-    pedido_dialogo['correo'] = 'pepe@example.com'
-    w2._dialogo_licencia = lambda: type('D', (), {'datos': lambda self: dict(pedido_dialogo)})()
-    w2.crear_licencia()
-    esperar(lambda: quieto(w2) and w2.mensajes, 'crear con el servidor de antes')
-    revisar(w2.mensajes[-1] == ('No se pudo crear la licencia de CineCaptions', v.falta_servidor_licencias('cinecaptions'))
-            and w2._sin_crear_licencia == {'cinecaptions'}, 'con el admin.php de antes: dice qué falta subir')
-    w2.mensajes.clear()
-    llegadas = srv2.acciones_recibidas.count('licencia_crear')
-    w2.crear_licencia()
-    revisar(w2.mensajes and w2.mensajes[-1][0] == 'Falta el servidor nuevo'
-            and srv2.acciones_recibidas.count('licencia_crear') == llegadas, 'y el siguiente intento ya no pregunta al servidor')
-    w2.close()
+    vistos = []
+    exec_de_verdad = v.DialogoLicencia.exec
+
+    def exec_falso(dlg, programa=None):
+        vistos.append(dlg)
+        dlg.show()
+        dlg.programa.botones[objetivo[0]].click()
+        dlg.btn_crear.click()
+        esperar(lambda: dlg.clave_creada or not dlg.error.isHidden(), 'que salga la clave o el motivo')
+        dlg.reject()
+        return dlg.result()
+
+    v.DialogoLicencia.exec = exec_falso
+    try:
+        objetivo = ['cinecaptions']
+        w.buscar_v.setText('nadie-se-llama-asi')
+        esperar(lambda: quieto(w), 'buscar')
+        antes = srv.acciones_recibidas.count('licencia_crear')
+        w.crear_licencia()
+        d = vistos[-1]
+        esperar(lambda: quieto(w) and (w._fila_actual(w.tabla_v) or {}).get('clave') == d.clave_creada, 'crear la licencia')
+        nueva = datos.licencias[-1]
+        fila = w._fila_actual(w.tabla_v)
+        revisar(srv.acciones_recibidas.count('licencia_crear') == antes + 1 and nueva['correo'] is None and nueva['nombre'] is None
+                and d.clave_creada == nueva['clave'] and fila['clave'] == nueva['clave'] and not w.buscar_v.text()
+                and v.QGuiApplication.clipboard().text() == nueva['clave'],
+                f"crear: sin correo ni nombre, la clave en el diálogo y copiada, y elegida en Ventas ({nueva['clave']})")
+        n = w.modelo_v.buscar('licencia_id', nueva['id'])[0]
+        col = next(i for i, (cl, _t, _a) in enumerate(v.ModeloVentas.COLUMNAS) if cl == 'monto')
+        revisar(w.modelo_v.data(w.modelo_v.index(n, col), v.ROL_SEGUNDA) == 'Regalada', 'en Ventas, «Regalada» debajo del monto')
+        # Para otro programa: va al servidor de ese programa y, al cerrar, lleva a SUS ventas con la nueva elegida
+        srv3, url3 = servidor()
+        otros = {'trailer': url3, 'cineslide': url2}   # (el de CineSlide hace de servidor que aún no sabe crear licencias)
+        w._api_de_producto = lambda p: otros.get(p, url)
+        cambios = []
+        w.cambiar_producto = lambda p: cambios.append(p)
+        objetivo[0] = 'trailer'
+        licencias_aqui, licencias_alla = len(datos.licencias), len(srv3.datos.licencias)
+        w.crear_licencia()
+        esperar(lambda: quieto(w) and cambios, 'crear la licencia de otro programa')
+        otra = srv3.datos.licencias[-1]
+        revisar(len(srv3.datos.licencias) == licencias_alla + 1 and len(datos.licencias) == licencias_aqui
+                and vistos[-1].clave_creada == otra['clave'] and otra['clave'].startswith('CC-')
+                and v.QGuiApplication.clipboard().text() == otra['clave'] and cambios == ['trailer']
+                and w._venta_a_elegir == srv3.datos.pedidos[-1]['id'] and w.pagina == 'ventas',
+                'otro programa: queda en SU servidor, la clave sale y se copia, y lleva a sus ventas con la nueva elegida')
+        objetivo[0] = 'cineslide'
+        w._venta_a_elegir = None
+        w.crear_licencia()
+        d = vistos[-1]
+        revisar(not d.error.isHidden() and d.error.text() == v.falta_servidor_licencias('cineslide') and not d.clave_creada
+                and w._sin_crear_licencia == {'cineslide'} and len(cambios) == 1,
+                'si ese servidor no sabe crear licencias: lo dice en el diálogo (cuál y qué subir) y no cambia de programa')
+        objetivo[0] = 'cinecaptions'
+        antes = srv.acciones_recibidas.count('licencia_crear')
+        w.crear_licencia()
+        esperar(lambda: quieto(w) and vistos[-1].clave_creada, 'crear otra vez en el que se ve')
+        revisar(srv.acciones_recibidas.count('licencia_crear') == antes + 1, 'el programa que no sabe no frena a los demás')
+        w.close()
+        w2 = ventana(url2, mostrar=True)
+        w2.crear_licencia()
+        d = vistos[-1]
+        revisar(d.error.text() == v.falta_servidor_licencias('cinecaptions') and w2._sin_crear_licencia == {'cinecaptions'},
+                'con el admin.php de antes: dice qué falta subir')
+        llegadas = srv2.acciones_recibidas.count('licencia_crear')
+        w2.crear_licencia()
+        revisar(not vistos[-1].error.isHidden() and srv2.acciones_recibidas.count('licencia_crear') == llegadas,
+                'y el siguiente intento ya no pregunta al servidor')
+        w2.close()
+    finally:
+        v.DialogoLicencia.exec = exec_de_verdad
     for ventana_ in (w, w2):
         ventana_.deleteLater()
     v.QApplication.sendPostedEvents(None, v.QEvent.Type.DeferredDelete)

@@ -87,7 +87,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from logo_ventas import icono_app, pixmap_logo   # ícono verde propio: no se confunde con el de CineCaptions
 
 APP = 'CineCaptions Ventas'
-VERSION = '2.14'   # (2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
+VERSION = '2.15'   # (2.15: «Crear licencia» solo pide el programa: «Generar» y la clave sale en el mismo diálogo, grande, ya copiada y con «Copiar»; sin correo ni nombre; queda en Ventas de ese programa como «Licencia regalada» y, si es de otro programa, «Listo» lleva a sus ventas; 2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
 API_POR_DEFECTO = 'https://cinecaptions.shop/pagos/admin.php'
 # 2.12: los productos que se ven con esta app (Configuración › Producto). Cada uno con su admin.php; la clave es la misma.
 PRODUCTOS = {'cinecaptions': ('CineCaptions', API_POR_DEFECTO),
@@ -1541,11 +1541,13 @@ class ClienteApi:
     def cupon_borrar(self, cupon_id):
         return entero(self.llamar('cupon_borrar', id=cupon_id).get('borrado'))
 
-    def licencia_crear(self, correo, nombre=None, limite=EQUIPOS_REGALO, nota=None, enviar_correo=True):
-        """«Crear licencia»: una licencia regalada (admin.php la deja como una venta pagada de $0 sin cupón).
-        {licencia, pedido_id, correo_enviado (True/False; None si no se pidió mandarlo)}."""
-        r = self.llamar('licencia_crear', correo=correo, nombre=nombre, limite=limite, nota=nota,
-                        enviar_correo=bool(enviar_correo))
+    def licencia_crear(self, correo=None, nombre=None, limite=EQUIPOS_REGALO, nota=None, enviar_correo=None):
+        """«Crear licencia»: una licencia regalada (admin.php la deja como una venta pagada de $0 sin cupón). 2.15: sin correo
+        (lo de siempre desde la app: solo la clave, para darla a mano) no manda nada. {licencia, pedido_id, correo_enviado
+        (True/False; None si no se mandó)}."""
+        enviar = bool(correo) if enviar_correo is None else bool(enviar_correo) and bool(correo)
+        r = self.llamar('licencia_crear', correo=correo or None, nombre=nombre, limite=limite, nota=nota,
+                        enviar_correo=enviar)
         enviado = r.get('correo_enviado')
         return {'licencia': normalizar_licencia(r.get('licencia')), 'pedido_id': entero_o_nada(r.get('pedido_id')),
                 'correo_enviado': None if enviado is None else enviado in (True, 1, '1', 'true')}
@@ -4795,7 +4797,7 @@ class FilaReciente(QAbstractButton):
         p.setFont(f1)
         p.setPen(QColor(TEXTO))
         p.drawText(QRectF(izquierda, 6, derecha - izquierda, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   QFontMetrics(f1).elidedText(v['nombre'] or v['correo'] or 'Sin nombre', Qt.TextElideMode.ElideRight,
+                   QFontMetrics(f1).elidedText(v['nombre'] or v['correo'] or ('Licencia regalada' if venta_regalada(v) else 'Sin nombre'), Qt.TextElideMode.ElideRight,
                                                int(derecha - izquierda)))
         p.setFont(f2)
         p.setPen(QColor(TEXTO_TENUE))
@@ -5262,7 +5264,7 @@ class ModeloBase(QAbstractTableModel):
         return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
     def _cliente(self, f):
-        return f.get('nombre') or f.get('correo') or '—'
+        return f.get('nombre') or f.get('correo') or ('Licencia regalada' if venta_regalada(f) else '—')
 
     def _licencia(self, f):
         if not f.get('licencia_estado'):
@@ -7014,27 +7016,26 @@ class DialogoCupon(QDialog):
 
 
 class DialogoLicencia(QDialog):
-    """«Crear licencia»: una licencia regalada, sin pasar por Recurrente ni por un cupón. Pide el programa (sin elegir de
-    entrada: cada uno tiene sus claves), el correo (obligatorio: ahí llega la clave), el nombre, cuántas computadoras y si
-    se le manda la clave por correo. datos() da todo como lo pide licencia_crear."""
+    """«Crear licencia» (2.15, el dueño: «solo quiero escoger el programa, le doy generar y me da la licencia para copiar y
+    pegar, y que quede en el registro de ventas»). Antes pedía correo y nombre, se cerraba al crear y la clave solo salía
+    en un aviso que se iba: parecía que no hacía nada. Ahora: se elige el programa (ninguno viene elegido: cada uno tiene
+    sus claves), «Generar licencia», y la clave aparece AQUÍ MISMO, grande, ya copiada y con su botón «Copiar». Queda en
+    Ventas de ese programa como una venta regalada de $0, sin correo ni nombre (licencia_crear sin correo).
+    crear(producto, al_terminar): lo hace la ventana; al_terminar(clave, None) si salió, (None, motivo) si no."""
 
-    def __init__(self, parent, limite=EQUIPOS_REGALO, producto='cinecaptions'):
+    def __init__(self, parent, crear=None, producto='cinecaptions'):
         super().__init__(parent)
+        self._crear = crear
+        self.clave_creada = self.producto_creado = self.pedido_creado = None
         self.setWindowTitle('Crear licencia')
         self.setModal(True)
-        self.setMinimumWidth(540)
         lay = QVBoxLayout(self)
         margenes_dialogo(lay)
         cabeza_dialogo(lay, 'llave', 'Crear una licencia')
-        texto = etiqueta('Una licencia de regalo: sale en Ventas como una venta de $0.', 'suave')
-        texto.setWordWrap(True)
-        lay.addWidget(texto)
+        self.texto = etiqueta('Elige el programa y genera la clave. Queda en Ventas como regalada.', 'suave')
+        self.texto.setWordWrap(True)
+        lay.addWidget(self.texto)
         lay.addSpacing(4)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(12)
-        # 2.14 (al dueño le salió una clave CC- queriendo una de CineSlide: el programa venía elegido con el que se estaba
-        # viendo): ninguno viene elegido; hay que tocar el programa, y el botón dice cuál y con qué empieza la clave.
         self.programa = Segmentos([(PRODUCTOS[p][0], p) for p in PRODUCTOS])
         grupo = next(iter(self.programa.botones.values())).group()
         grupo.setExclusive(False)
@@ -7044,93 +7045,124 @@ class DialogoLicencia(QDialog):
         grupo.setExclusive(True)
         self.programa.valor = None
         self.programa.cambiado.connect(lambda _v: self._poner_producto())
-        grid.addWidget(etiqueta('Programa', 'suave'), 0, 0)
-        grid.addWidget(self.programa, 0, 1, Qt.AlignmentFlag.AlignLeft)
-        self.nombre = QLineEdit()
-        self.nombre.setMaxLength(MAX_NOMBRE)
-        self.nombre.setPlaceholderText('Nombre de la persona')
-        self.correo = QLineEdit()
-        self.correo.setMaxLength(MAX_NOMBRE)
-        self.correo.setPlaceholderText('nombre@gmail.com')
-        self.limite = QLineEdit(str(limite))
-        self.limite.setValidator(QIntValidator(*LIMITE_EQUIPOS, self))
-        self.limite.setMaxLength(2)
-        self.limite.setFixedWidth(90)
-        caja = QHBoxLayout()
-        caja.setSpacing(10)
-        caja.addWidget(self.limite)
-        caja.addWidget(etiqueta('computadoras', 'suave'), 1)
-        for n, (titulo, campo) in enumerate((('Correo', self.correo), ('Nombre', self.nombre), ('Equipos', caja)), start=1):
-            grid.addWidget(etiqueta(titulo, 'suave'), n, 0)
-            if isinstance(campo, QHBoxLayout):
-                grid.addLayout(campo, n, 1)
-            else:
-                grid.addWidget(campo, n, 1)
-        self.enviar = QCheckBox('Mandarle la clave por correo')
-        self.enviar.setChecked(True)
-        grid.addWidget(self.enviar, 4, 1)
-        grid.setColumnStretch(1, 1)
-        lay.addLayout(grid)
-        for campo in (self.nombre, self.correo, self.limite):
-            campo.setMinimumHeight(36)
-            campo.textChanged.connect(lambda _t: self._ocultar_error())
-        self.programa.cambiado.connect(lambda _v: self._ocultar_error())
+        lay.addWidget(self.programa, 0, Qt.AlignmentFlag.AlignLeft)
+
+        # La clave creada: grande, seleccionable y con «Copiar» (oculta hasta que se genera)
+        self.resultado = QWidget()
+        lr = QVBoxLayout(self.resultado)
+        lr.setContentsMargins(0, 6, 0, 0)
+        lr.setSpacing(8)
+        fila = QHBoxLayout()
+        fila.setSpacing(8)
+        self.clave = etiqueta('', 'claveTexto', seleccionable=True)
+        self.clave.setFont(fuente(18, QFont.Weight.DemiBold, mono=True))
+        self.clave.setStyleSheet('font-size: 18px; padding: 10px 14px;')
+        self.clave.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.btn_copiar = boton('Copiar', 'copiar')
+        self.btn_copiar.setMinimumHeight(44)
+        self.btn_copiar.clicked.connect(self._copiar)
+        fila.addWidget(self.clave, 1)
+        fila.addWidget(self.btn_copiar)
+        lr.addLayout(fila)
+        self.detalle = etiqueta('', 'suave')
+        self.detalle.setWordWrap(True)
+        lr.addWidget(self.detalle)
+        self.resultado.hide()
+        lay.addWidget(self.resultado)
+
         self.error = etiqueta('', 'error')
         self.error.setWordWrap(True)
         self.error.hide()
         lay.addWidget(self.error)
+        self.programa.cambiado.connect(lambda _v: self._ocultar_error())
         lay.addSpacing(8)
-        cancelar = boton('Cancelar')
-        self.btn_crear = crear = boton('Crear licencia', 'ok', tipo='primario')
-        crear.setDefault(True)
-        cancelar.clicked.connect(self.reject)
-        crear.clicked.connect(self.accept)
-        lay.addLayout(fila_botones(cancelar, crear))
+        self.btn_cerrar = boton('Cancelar')
+        self.btn_crear = boton('Generar licencia', 'llave', tipo='primario')
+        self.btn_crear.setDefault(True)
+        self.btn_cerrar.clicked.connect(self.reject)
+        self.btn_crear.clicked.connect(self.generar)
+        lay.addLayout(fila_botones(self.btn_cerrar, self.btn_crear))
         self._poner_producto()
-        self.setMinimumWidth(max(540, self.programa.sizeHint().width() + 150))
+        self.setMinimumWidth(max(540, self.programa.sizeHint().width() + 60))
 
     def _ocultar_error(self):
         """Quita el aviso y el diálogo vuelve a su alto (si no, queda el hueco repartido entre las filas)."""
         if self.error.isVisible():
             self.error.hide()
-            QTimer.singleShot(0, lambda: self.resize(self.width(), self.minimumSizeHint().height()))
+            self._al_alto()
+
+    def _al_alto(self):
+        QTimer.singleShot(0, lambda: self.resize(self.width(), self.minimumSizeHint().height()))
 
     def _poner_producto(self):
-        """El botón dice para qué programa es y con qué empieza su clave (sin programa elegido, solo «Crear licencia»)."""
+        """El botón dice para qué programa es y con qué empieza su clave; sin programa elegido no se puede generar."""
         p = self.programa.valor
         if p in PRODUCTOS:
-            self.btn_crear.setText(f' Crear licencia de {PRODUCTOS[p][0]} ({PREFIJOS_CLAVE.get(p, "")}…)')
+            self.btn_crear.setText(f' Generar licencia de {PRODUCTOS[p][0]} ({PREFIJOS_CLAVE.get(p, "")}…)')
         else:
-            self.btn_crear.setText(' Crear licencia')
+            self.btn_crear.setText(' Generar licencia')
+        self.btn_crear.setEnabled(p in PRODUCTOS)
 
     def elegir_programa(self, producto):
         self.programa.poner(producto)
 
     def datos(self):
-        return {'producto': self.programa.valor,
-                'correo': self.correo.text().strip(), 'nombre': ' '.join(self.nombre.text().split()) or None,
-                'limite': entero_o_nada(self.limite.text().strip()),
-                'nota': None, 'enviar_correo': self.enviar.isChecked()}
+        return {'producto': self.programa.valor}
 
-    def _problema(self):
-        d = self.datos()
-        if d['producto'] not in PRODUCTOS:
-            return ('Elige de qué programa es: cada uno tiene sus propias claves (una de CineCaptions no sirve en '
-                    'CineSlide).'), next(iter(self.programa.botones.values()))
-        if not correo_valido(d['correo']):
-            return 'Escribe un correo válido, por ejemplo nombre@gmail.com: ahí le llega la clave.', self.correo
-        if d['limite'] is None or not LIMITE_EQUIPOS[0] <= d['limite'] <= LIMITE_EQUIPOS[1]:
-            return f'Las computadoras tienen que ser de {LIMITE_EQUIPOS[0]} a {LIMITE_EQUIPOS[1]}.', self.limite
-        return None, None
-
-    def accept(self):
-        problema, campo = self._problema()
-        if problema:
-            self.error.setText(problema)
-            self.error.show()
-            campo.setFocus()
+    def generar(self):
+        p = self.programa.valor
+        if p not in PRODUCTOS or self._crear is None:
             return
-        super().accept()
+        self._ocultar_error()
+        self._ocupado = True
+        self.btn_crear.setEnabled(False)
+        self.btn_cerrar.setEnabled(False)
+        self.btn_crear.setText(f' Generando la licencia de {PRODUCTOS[p][0]}…')
+        for b in self.programa.botones.values():
+            b.setEnabled(False)
+        self._crear(p, lambda clave, motivo, _p=p: self._terminado(_p, clave, motivo))
+
+    def reject(self):
+        """Mientras se genera no se cierra (Esc o la X): la clave tiene que llegar a verse."""
+        if getattr(self, '_ocupado', False):
+            return
+        if self.clave_creada:   # (con una clave ya creada, cerrar es «Listo»)
+            super().accept()
+            return
+        super().reject()
+
+    def _terminado(self, producto, clave, motivo):
+        self._ocupado = False
+        self.btn_cerrar.setEnabled(True)
+        for b in self.programa.botones.values():
+            b.setEnabled(True)
+        if not clave:
+            self._poner_producto()
+            self.error.setText(motivo or 'No se pudo crear la licencia.')
+            self.error.show()
+            self._al_alto()
+            return
+        self.clave_creada, self.producto_creado = clave, producto
+        nombre = PRODUCTOS[producto][0]
+        self.clave.setText(clave)
+        QGuiApplication.clipboard().setText(clave)
+        self.detalle.setText(f'Licencia de {nombre} lista y ya copiada: pégala donde quieras. '
+                             f'Quedó en Ventas de {nombre} como regalada ({EQUIPOS_REGALO} computadoras).')
+        self.texto.setText('Si quieres otra, elige el programa y vuelve a generar.')
+        self.resultado.show()
+        self.btn_cerrar.setText('Listo')
+        self._poner_producto()
+        self.btn_crear.setText(f' Generar otra de {nombre}' if self.programa.valor == producto else self.btn_crear.text())
+        self.btn_crear.setDefault(False)
+        self.btn_cerrar.setDefault(True)
+        self.btn_copiar.setFocus()
+        self._al_alto()
+
+    def _copiar(self):
+        if self.clave.text():
+            QGuiApplication.clipboard().setText(self.clave.text())
+            self.btn_copiar.setText('Copiada')
+            QTimer.singleShot(1500, lambda: self.btn_copiar.setText('Copiar'))
 
 
 class DialogoAnunciar(QDialog):
@@ -13278,17 +13310,14 @@ class VentanaPrincipal(QMainWindow):
 
     # ---- «Crear licencia» (licencia_crear de admin.php): una licencia regalada, como una venta pagada de $0 sin cupón
 
-    def _dialogo_licencia(self):
-        d = DialogoLicencia(self, producto=self.config.producto)
-        return d if d.exec() == QDialog.DialogCode.Accepted else None
-
     def _api_de_producto(self, producto):
         """El admin.php de ese producto: el del que se está viendo (también con --api, el servidor de prueba) o el suyo."""
         return self.api_url if producto == self.config.producto else PRODUCTOS[producto][1]
 
     def crear_licencia(self):
-        """Pide los datos (también para qué programa), crea la licencia en el servidor de ese programa y copia su clave. Si es
-        del programa que se está viendo, la deja elegida en Ventas (con la licencia en el panel)."""
+        """«Crear licencia» (2.15): el diálogo pide solo el programa; al «Generar» la crea en el servidor de ese programa
+        (_crear_licencia_en) y la clave sale en el mismo diálogo, ya copiada. Si es del programa que se está viendo, queda
+        elegida en Ventas; si es de otro, «Listo» lleva a las ventas de ese programa con la nueva elegida."""
         if self._creando_licencia:
             return
         if not self.cliente:
@@ -13301,15 +13330,24 @@ class VentanaPrincipal(QMainWindow):
         if self.solo_lectura:
             self._mensaje('Solo lectura', 'En modo captura la app no cambia nada en el servidor.', 'info')
             return
-        d = self._dialogo_licencia()
-        if d is None:
-            return
-        datos = d.datos()
-        producto = datos.pop('producto', None)
-        producto = producto if producto in PRODUCTOS else self.config.producto
+        d = DialogoLicencia(self, crear=self._crear_licencia_en, producto=self.config.producto)
+        self._dialogo_lic = d
+        d.exec()
+        self._dialogo_lic = None
+        if d.producto_creado and d.producto_creado != self.config.producto:
+            # (que la vea en SU registro de ventas, elegida, sin búsqueda ni filtro que la escondan)
+            self.buscar_v.clear()
+            self.filtro.setCurrentIndex(max(0, self.filtro.findData('')))
+            self.ir_a('ventas')
+            self.cambiar_producto(d.producto_creado)
+            self._venta_a_elegir = d.pedido_creado
+
+    def _crear_licencia_en(self, producto, al_terminar):
+        """Crea una licencia regalada (sin correo ni nombre) en el admin.php de ese producto. al_terminar(clave, None) si
+        salió; (None, motivo) si no. Si es del programa que se ve, recarga Ventas y la deja elegida."""
         nombre, actual = PRODUCTOS[producto][0], producto == self.config.producto
         if producto in self._sin_crear_licencia:
-            self._mensaje('Falta el servidor nuevo', falta_servidor_licencias(producto), 'info')
+            al_terminar(None, falta_servidor_licencias(producto))
             return
         cliente = self.cliente if actual else ClienteApi(self._api_de_producto(producto), self.cliente.clave,
                                                          solo_lectura=self.solo_lectura)
@@ -13327,21 +13365,18 @@ class VentanaPrincipal(QMainWindow):
 
         def listo(r):
             terminar()
-            if generacion != self._generacion:
-                return   # (de la clave o la API de antes)
             lic = r.get('licencia') or {}
             clave = lic.get('clave') or ''
-            if r['correo_enviado'] is False:
-                donde = 'en el panel' if actual else f'en el panel (Configuración › Producto › {nombre})'
-                self._mensaje('Licencia creada, pero sin correo',
-                              f'La licencia {clave} de {nombre} quedó creada, pero el servidor no pudo mandar el correo a '
-                              f"{datos['correo']}. La clave ya está copiada: pásasela tú, o vuelve a intentarlo con "
-                              f'«Reenviar clave» {donde}.')
-            correo = f" y le llegó por correo a {datos['correo']}" if r['correo_enviado'] else ''
-            self._copiar(clave, f'Licencia {clave} de {nombre} creada{correo}. Copiada: se pega en {nombre}.')
+            d = getattr(self, '_dialogo_lic', None)
+            if d is not None:
+                d.pedido_creado = r.get('pedido_id')
+            if not clave:
+                al_terminar(None, f'El servidor de {nombre} no devolvió la clave. Búscala en Ventas de {nombre}.')
+                return
+            al_terminar(clave, None)   # (siempre: la licencia ya existe y la clave tiene que verse)
             self.accion_terminada.emit('licencia_crear', True)
-            if not actual:
-                return   # (sale en las ventas de ese programa: Configuración › Producto)
+            if not actual or generacion != self._generacion:
+                return
             if self.buscar_v.text() or self.filtro.currentData() not in ('', 'pagado', 'todos'):
                 self.buscar_v.clear()   # (que la nueva no quede escondida por la búsqueda o el filtro)
                 self.filtro.setCurrentIndex(max(0, self.filtro.findData('')))
@@ -13359,14 +13394,13 @@ class VentanaPrincipal(QMainWindow):
             terminar()
             if isinstance(error, ApiError) and error.codigo == 401 and actual and generacion == self._generacion:
                 self._clave_rechazada(error)
-            if isinstance(error, ApiError) and error.desconocida:
-                self._sin_crear_licencia.add(producto)
-            self._mensaje(f'No se pudo crear la licencia de {nombre}',
-                          falta_servidor_licencias(producto) if producto in self._sin_crear_licencia
-                          else self._texto_fallo(error))
+            if isinstance(error, ApiError) and (error.desconocida or error.codigo == 400 and 'correo' in error.mensaje.casefold()):
+                self._sin_crear_licencia.add(producto)   # (el de antes no sabe, o todavía pide correo: falta el admin.php nuevo)
+            al_terminar(None, falta_servidor_licencias(producto) if producto in self._sin_crear_licencia
+                        else self._texto_fallo(error))
             self.accion_terminada.emit('licencia_crear', False)
 
-        self.trabajos.iniciar(lambda: cliente.licencia_crear(**datos), listo, fallo)
+        self.trabajos.iniciar(lambda: cliente.licencia_crear(), listo, fallo)
 
     def exportar_csv(self):
         tabla = self.tabla_ver if self.pagina == 'clientes' else self._tabla_actual()

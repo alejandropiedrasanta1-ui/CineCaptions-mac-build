@@ -16,7 +16,7 @@ $raiz = (Resolve-Path (Join-Path $programa '..\..')).Path        # CineCaptions
 if (-not (Test-Path (Join-Path $raiz '.github\workflows'))) { $raiz = Split-Path -Parent $raiz }
 # (2026-11-30: la app de ventas vive en WEB CINEMA PRODUCTIONS/PROGRAMA/ventas app; el flujo de GitHub sigue en el repositorio de CineCaptions)
 if (-not (Test-Path (Join-Path $raiz '.github\workflows'))) { $raiz = 'E:\RECURSOS PREMIUN\CINECAPTIONS' }
-$instalador = Join-Path (Split-Path -Parent (Split-Path -Parent $programa)) 'INSTALADOR'   # WEB CINEMA PRODUCTIONS\INSTALADOR
+$instalador = Join-Path (Split-Path -Parent (Split-Path -Parent $programa)) 'INSTALADOR\Mac'   # WEB CINEMA PRODUCTIONS\INSTALADOR\Mac (solo los .dmg)
 New-Item -ItemType Directory -Force $instalador | Out-Null
 $repo = 'AlejandroPiedrasanta/CineCaptions-mac-build'
 $espejo = Join-Path $env:USERPROFILE 'CineCaptions-mac-espejo'
@@ -124,4 +124,4 @@ foreach ($n in 'AppleSilicon', 'Intel') {
     }
 }
 Remove-Item -Recurse -Force $tmp
-Write-Host "`nListo: los .dmg en INSTALADOR\ y las capturas de la app en Mac en programa\capturas_mac\" -ForegroundColor Green
+Write-Host "`nListo: los .dmg en INSTALADOR\Mac\ y las capturas de la app en Mac en programa\capturas_mac\" -ForegroundColor Green
