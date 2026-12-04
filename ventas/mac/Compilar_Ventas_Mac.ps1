@@ -1,9 +1,9 @@
 # CineCaptions Ventas · By Cinema Productions
 # programa/mac/Compilar_Ventas_Mac.ps1 — arma los .dmg de Mac (Apple Silicon e Intel) de la app de ventas en GitHub.
 #   1) copia la app (ventas.py, pruebas, servidor de prueba, fuentes, mac/) a ventas/ del espejo de compilación de Mac
-#      (el mismo clon que usa Actualizar_Mac.ps1, así sus subidas nunca chocan) y el flujo .github/workflows/ventas_mac.yml;
+#      (el mismo clon que usa Actualizar_Mac.ps1, así sus subidas nunca chocan) y el flujo mac/ventas_mac.yml;
 #   2) lanza «Ventas Mac» en GitHub (macos-15 y macos-15-intel), que prueba la app en esa Mac antes de armar el .dmg;
-#   3) baja los .dmg a programa/ y las capturas de la app en Mac a programa/capturas_mac/.
+#   3) baja los .dmg a WEB CINEMA PRODUCTIONS\INSTALADOR\Mac\ y las capturas de la app en Mac a capturas_mac/ (se rehacen cada vez).
 # El espejo es PÚBLICO (decisión del dueño, 2026-11-13): el código de la app se puede leer; la clave nunca va en el código.
 #   powershell -File mac\Compilar_Ventas_Mac.ps1                (sube, compila y baja; ~15 min)
 #   powershell -File mac\Compilar_Ventas_Mac.ps1 -SoloDescargar (solo baja lo de la última compilación)
@@ -40,7 +40,10 @@ if (-not $SoloDescargar) {
     if ($LASTEXITCODE -ge 8) { throw "robocopy falló ($LASTEXITCODE)" }
     Set-Content -Path (Join-Path $destino '.gitattributes') -Value '*.sh text eol=lf' -Encoding ASCII
     New-Item -ItemType Directory -Force (Join-Path $espejo '.github\workflows') | Out-Null
-    Copy-Item (Join-Path $raiz ".github\workflows\$flujo") (Join-Path $espejo ".github\workflows\$flujo") -Force
+    # (2026-12-04: el flujo vive aquí, en mac\ventas_mac.yml; el de CineCaptions queda solo de respaldo)
+    $origenFlujo = Join-Path $aqui $flujo
+    if (-not (Test-Path $origenFlujo)) { $origenFlujo = Join-Path $raiz ".github\workflows\$flujo" }
+    Copy-Item $origenFlujo (Join-Path $espejo ".github\workflows\$flujo") -Force
     git -C $espejo add -A ventas ".github/workflows/$flujo"
     git -C $espejo diff --cached --quiet
     if ($LASTEXITCODE -ne 0) {

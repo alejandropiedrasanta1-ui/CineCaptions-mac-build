@@ -3293,6 +3293,18 @@ def prueba_crear_licencia():
     v.QGuiApplication.clipboard().setText('otra cosa')
     d.btn_copiar.click()
     revisar(v.QGuiApplication.clipboard().text() == 'CS-ABCD-EFGH-JKLM-NPQR', '«Copiar» la vuelve a copiar')
+    # 2.16 (el dueño mandó la captura: al generar otra, la clave salía cortada a la mitad)
+    d.programa.botones['cinecaptions'].click()
+    d.btn_crear.click()
+    llamadas[2][1]('CC-ABCD-EFGH-JKLM-NPQR', None)
+    fin = time.monotonic() + 0.4   # (el diálogo se mide en el siguiente ciclo)
+    while time.monotonic() < fin:
+        aplicacion().processEvents()
+        time.sleep(0.01)
+    alto = d.clave.sizeHint().height()
+    revisar(d.clave.height() >= alto and d.clave.text() == 'CC-ABCD-EFGH-JKLM-NPQR'
+            and d.height() >= d.layout().totalHeightForWidth(d.width()) - 1,
+            f'al generar otra, la clave se ve entera (alto {d.clave.height()} de {alto}; ventana {d.height()})')
     d.reject()
     revisar(d.result() == v.QDialog.DialogCode.Accepted, 'con la clave ya creada, cerrar es «Listo»')
     d.deleteLater()

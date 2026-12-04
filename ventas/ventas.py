@@ -87,7 +87,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from logo_ventas import icono_app, pixmap_logo   # ícono verde propio: no se confunde con el de CineCaptions
 
 APP = 'CineCaptions Ventas'
-VERSION = '2.15'   # (2.15: «Crear licencia» solo pide el programa: «Generar» y la clave sale en el mismo diálogo, grande, ya copiada y con «Copiar»; sin correo ni nombre; queda en Ventas de ese programa como «Licencia regalada» y, si es de otro programa, «Listo» lleva a sus ventas; 2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
+VERSION = '2.16'   # (2.16: en «Crear licencia», la clave ya no sale cortada al generar otra —el recuadro tiene alto fijo y la ventana se mide con el texto de varias líneas—; 2.15: «Crear licencia» solo pide el programa: «Generar» y la clave sale en el mismo diálogo, grande, ya copiada y con «Copiar»; sin correo ni nombre; queda en Ventas de ese programa como «Licencia regalada» y, si es de otro programa, «Listo» lleva a sus ventas; 2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
 API_POR_DEFECTO = 'https://cinecaptions.shop/pagos/admin.php'
 # 2.12: los productos que se ven con esta app (Configuración › Producto). Cada uno con su admin.php; la clave es la misma.
 PRODUCTOS = {'cinecaptions': ('CineCaptions', API_POR_DEFECTO),
@@ -7057,9 +7057,12 @@ class DialogoLicencia(QDialog):
         self.clave = etiqueta('', 'claveTexto', seleccionable=True)
         self.clave.setFont(fuente(18, QFont.Weight.DemiBold, mono=True))
         self.clave.setStyleSheet('font-size: 18px; padding: 10px 14px;')
-        self.clave.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        # (2.16: alto fijo: al generar otra, la ventana se encogía y la clave salía cortada a la mitad)
+        alto_clave = max(46, self.clave.sizeHint().height())
+        self.clave.setFixedHeight(alto_clave)
+        self.clave.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.btn_copiar = boton('Copiar', 'copiar')
-        self.btn_copiar.setMinimumHeight(44)
+        self.btn_copiar.setFixedHeight(alto_clave)
         self.btn_copiar.clicked.connect(self._copiar)
         fila.addWidget(self.clave, 1)
         fila.addWidget(self.btn_copiar)
@@ -7092,7 +7095,15 @@ class DialogoLicencia(QDialog):
             self._al_alto()
 
     def _al_alto(self):
-        QTimer.singleShot(0, lambda: self.resize(self.width(), self.minimumSizeHint().height()))
+        """Al alto justo de lo que se ve. 2.16: con el alto de los textos de varias líneas a ESTE ancho (heightForWidth);
+        minimumSizeHint los cuenta en una sola línea y la ventana quedaba baja, con la clave aplastada."""
+        def ajustar():
+            lay = self.layout()
+            alto = self.minimumSizeHint().height()
+            if lay is not None and lay.hasHeightForWidth():
+                alto = max(alto, lay.totalHeightForWidth(self.width()))
+            self.resize(self.width(), alto)
+        QTimer.singleShot(0, ajustar)
 
     def _poner_producto(self):
         """El botón dice para qué programa es y con qué empieza su clave; sin programa elegido no se puede generar."""
