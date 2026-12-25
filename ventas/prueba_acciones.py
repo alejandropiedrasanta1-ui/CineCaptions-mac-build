@@ -4229,6 +4229,7 @@ def cerrar_ya(w):
 
 def prueba_programas():
     print('Los 4 programas (2.17): «Tus 4 programas» y el aviso de una venta de cualquiera')
+    from PySide6.QtGui import QResizeEvent
     from PySide6.QtTest import QTest
     aplicacion()
     config_antes = os.environ['CC_VENTAS_CONFIG']
@@ -4446,6 +4447,24 @@ def prueba_programas():
         cerrar_ya(w)
         w = ventana_programas(v.Configuracion(), url, notas)
         revisar(len(notas) == 1, 'y al volver a abrirla, ya no')
+
+        # Lo que se deja «para luego» (un repintado, el «Copiar» que vuelve) no corre si su ventana ya se cerró
+        antes = len(v.ERRORES)
+        lista = v.ListaRecientes()
+        lista.setAttribute(v.Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        lista.resize(400, 300)
+        lista.show()
+        v.QApplication.processEvents()
+        corrio = []
+        v.luego(lista, 0, lambda: corrio.append('viva'))
+        v.QApplication.processEvents()
+        v.QApplication.sendEvent(lista.cuerpo, QResizeEvent(v.QSize(400, 900), v.QSize(400, 300)))   # (deja un _pintar pendiente)
+        v.luego(lista, 0, lambda: corrio.append('cerrada'))
+        lista.deleteLater()
+        v.QApplication.sendPostedEvents(None, v.QEvent.Type.DeferredDelete)
+        for _ in range(5):
+            v.QApplication.processEvents()
+        revisar(corrio == ['viva'] and len(v.ERRORES) == antes, f'lo pendiente no corre sobre una ventana ya cerrada {corrio}')
 
         # El número baja (un reembolso por webhook y una eliminada desde otra computadora) y después entra una venta
         notas.clear()

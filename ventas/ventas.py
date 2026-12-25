@@ -93,6 +93,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QStyle,
                                QStyledItemDelegate, QStyleOptionViewItem, QSystemTrayIcon, QTableView, QTextBrowser,
                                QVBoxLayout, QWidget)
+from shiboken6 import isValid
 
 from logo_ventas import icono_app, pixmap_logo   # ícono verde propio: no se confunde con el de CineCaptions
 
@@ -2712,6 +2713,12 @@ def boton(texto, nombre_icono=None, tipo=None, chico=False, color_icono=None, pl
         b.setIconSize(QSize(15, 15) if chico else QSize(16, 16))
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
+
+
+def luego(dueno, ms, funcion):
+    """QTimer.singleShot, pero solo si «dueno» sigue vivo: si la ventana o el diálogo ya se cerró, no hace nada. (2.17: un
+    repintado pendiente corría sobre lo ya borrado; en Mac con Intel eso cerraba la app.)"""
+    QTimer.singleShot(ms, lambda: funcion() if isValid(dueno) else None)
 
 
 def vaciar(layout):
@@ -5584,7 +5591,7 @@ class ListaRecientes(QFrame):
             cuantas = max(self.MINIMO, min(self.MAXIMO, evento.size().height() // FilaReciente.ALTO))
             if cuantas != self.cuantas:
                 self.cuantas = cuantas
-                QTimer.singleShot(0, self._pintar)   # (fuera del cambio de tamaño)
+                luego(self, 0, self._pintar)   # (fuera del cambio de tamaño)
         return False
 
     def poner(self, ventas, mensaje='Todavía no hay ventas.'):
@@ -7814,7 +7821,7 @@ class DialogoLicencia(QDialog):
             if lay is not None and lay.hasHeightForWidth():
                 alto = max(alto, lay.totalHeightForWidth(self.width()))
             self.resize(self.width(), alto)
-        QTimer.singleShot(0, ajustar)
+        luego(self, 0, ajustar)
 
     def _poner_producto(self):
         """El botón dice para qué programa es y con qué empieza su clave; sin programa elegido no se puede generar."""
@@ -7886,7 +7893,7 @@ class DialogoLicencia(QDialog):
         if self.clave.text():
             QGuiApplication.clipboard().setText(self.clave.text())
             self.btn_copiar.setText('Copiada')
-            QTimer.singleShot(1500, lambda: self.btn_copiar.setText('Copiar'))
+            luego(self, 1500, lambda: self.btn_copiar.setText('Copiar'))
 
 
 class DialogoAnunciar(QDialog):
@@ -9490,7 +9497,7 @@ class PanelDetalle(QFrame):
         if self.visible(self.sec_ped):
             self._elegir_pestana('pago')   # (2.3: lo que dijo Recurrente está en «Pago»: se muestra ahí)
         self.sec_ped.show()
-        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(self.caja_rec, 0, 16))
+        luego(self, 0, lambda: self.scroll.ensureWidgetVisible(self.caja_rec, 0, 16))
 
     def set_ocupado(self, ocupado):
         self._ocupado = ocupado
@@ -9946,7 +9953,7 @@ class ErroresCliente(QFrame):
         for w in (self.cabeza, self.raya, self.scroll):
             w.show()
         if posicion:
-            QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(posicion))   # (ya con el alto nuevo)
+            luego(self, 0, lambda: self.scroll.verticalScrollBar().setValue(posicion))   # (ya con el alto nuevo)
 
     def _fila(self, e, elegido):
         fila = FilaErrorCliente(e)
@@ -10024,7 +10031,7 @@ class ErroresPorCliente(QFrame):
         self.vacio.hide()
         self.scroll.show()
         if posicion:
-            QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(posicion))
+            luego(self, 0, lambda: self.scroll.verticalScrollBar().setValue(posicion))
 
     def marcar(self, ident):
         for clave, fila in self.filas.items():
@@ -10195,7 +10202,7 @@ class VisorCaptura(QDialog):
 
     def showEvent(self, e):
         super().showEvent(e)
-        QTimer.singleShot(0, self._pintar)
+        luego(self, 0, self._pintar)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -11383,7 +11390,7 @@ class VentanaPrincipal(QMainWindow):
         medio del clic de la tabla)."""
         fila = self._fila_de(self.tabla_ver, indice)
         if fila:
-            QTimer.singleShot(0, lambda: self._avisar_cliente(fila))
+            luego(self, 0, lambda: self._avisar_cliente(fila))
 
     def _armar_canjes(self):
         self.buscar_c = self._campo_buscar(('Buscar por nombre, correo o clave…', 'Buscar…'), self._timer_buscar_c,
@@ -12057,7 +12064,7 @@ class VentanaPrincipal(QMainWindow):
         super().changeEvent(evento)
         if evento.type() == QEvent.Type.WindowStateChange and getattr(self, '_celebrar_al_volver', None) \
                 and not self.isMinimized():
-            QTimer.singleShot(350, lambda: self._celebrar_al_volver and self._celebrar(self._celebrar_al_volver))
+            luego(self, 350, lambda: self._celebrar_al_volver and self._celebrar(self._celebrar_al_volver))
 
     def _al_frente(self):
         if self.isMinimized():
@@ -14493,7 +14500,7 @@ class VentanaPrincipal(QMainWindow):
     def resizeEvent(self, evento):
         super().resizeEvent(evento)   # (2.7: la isla se acomoda sola al nuevo ancho: mira el Resize de la raíz)
         if getattr(self, '_tipo_lado', None) == 'errores' and self.pagina == 'errores':
-            QTimer.singleShot(0, self._aplicar_errores)   # (con el divisor ya en su tamaño nuevo)
+            luego(self, 0, self._aplicar_errores)   # (con el divisor ya en su tamaño nuevo)
         self.aviso.acomodar()
         if self._confeti is not None:
             self._confeti.setGeometry(self.rect())
@@ -14932,12 +14939,12 @@ class DialogoSoporte(QDialog):
         cerrar = boton('Cerrar')
         cerrar.clicked.connect(self.accept)
         lay.addLayout(fila_botones(cerrar, self.btn_guardar, self.btn_copiar))
-        QTimer.singleShot(0, lambda: self.cuadro.verticalScrollBar().setValue(self.cuadro.verticalScrollBar().maximum()))
+        luego(self, 0, lambda: self.cuadro.verticalScrollBar().setValue(self.cuadro.verticalScrollBar().maximum()))
 
     def _copiar(self):
         QGuiApplication.clipboard().setText(self.texto)
         self.btn_copiar.setText('Copiado')
-        QTimer.singleShot(1500, lambda: self.btn_copiar.setText('Copiar informe'))
+        luego(self, 1500, lambda: self.btn_copiar.setText('Copiar informe'))
 
     def _guardar(self):
         nombre = f'Informe {APP} {dt.datetime.now():%Y-%m-%d %H-%M}.txt'
