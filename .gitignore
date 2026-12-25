@@ -25,6 +25,8 @@ __pycache__/
 1_codigo/remotion/out/
 1_codigo/remotion/public/
 2_recursos/edicion_pro/remotion/runtime/
+2_recursos/go_vivo/clash.ttf
+3_compilar/instalador_piezas/letras.resources
 3_compilar/firma.json
 *.pfx
 INSTALADORES/RESPALDO_CLAVES/
