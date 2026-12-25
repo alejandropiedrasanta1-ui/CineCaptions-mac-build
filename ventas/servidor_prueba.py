@@ -41,15 +41,23 @@ Uso:
   python servidor_prueba.py --sin-crear-licencia como el admin.php publicado con la app 2.12: sin licencia_crear
 Cupones (app 2.8): LANZAMIENTO (35 %, vencido, con las 3 ventas de $19), NAVIDAD (20 %, activo), AMIGOS100 (100 %, tope 5)
 y BLACKFRIDAY (40 %, pausado), con las acciones cupones, cupon_crear, cupon_editar y cupon_borrar.
+Los 4 programas (app 2.17): la misma dirección es CineCaptions y, con ?programa=trailer, ?programa=reservas o
+?programa=cineslide, ese otro, con sus propios datos (como si fueran cuatro admin.php): así la app nunca le pregunta a un
+servidor de verdad cuando se abre con --api.
+  python servidor_prueba.py --programa-caido cineslide          ese no contesta (corta la conexión)
+  python servidor_prueba.py --programa-sin-configurar reservas  ese responde 503 (le falta admin_clave.php)
+  python servidor_prueba.py --venta-cada 20                     cada 20 s entra una venta, una vez en cada programa
 Los números de las ventas salen como texto ("2900"), igual que PDO en algunos servidores, para probar que la app los convierte.
 """
 import argparse
 import base64
 import datetime as dt
+import functools
 import hashlib
 import json
 import math
 import re
+import socket
 import threading
 import time
 import unicodedata
@@ -59,7 +67,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 CLAVE = 'clave-de-prueba'
 VENTANA_FALLOS = 15 * 60
 FORMATO = '%Y-%m-%d %H:%M:%S'
-DESCARGA = 'https://github.com/AlejandroPiedrasanta/CineCaptions-releases/releases/latest'
+DESCARGA = 'https://github.com/alejandropiedrasanta1-ui/CineCaptions-releases/releases/latest'
 NOTAS = {'5.54.0': 'Exporta los subtítulos hasta 2 veces más rápido, trae 6 estilos nuevos y corrige el cierre inesperado '
                    'en Mac al cambiar de proyecto.'}
 TOPE_AVISOS_HORA = 90
@@ -97,6 +105,12 @@ CAMPOS_CUPON = ('cupon_id', 'cupon', 'descuento')
 PRECIO = 2900                     # PRECIO_CENTAVOS de config.php
 CUPON_PRECIO_MINIMO = 100         # (el de cupones.php)
 CODIGO_CUPON = re.compile(r'[A-Z0-9][A-Z0-9_-]{1,31}')
+# App 2.17: los otros tres programas (?programa=…): con qué empiezan sus claves, lo que cuestan y qué clientes tienen
+# (None = los mismos de CineCaptions). Cinema Reservas no vendió nada hoy: así se ve también una tarjeta en cero.
+PROGRAMAS = {'trailer': ('TA-', 4900, None),
+             'reservas': ('CR-', 9900, ('Diego Herrera', 'Isabel Monzón', 'Jorge Luis Paz', 'Pablo Estrada')),
+             'cineslide': ('CS-', 1900, ('Natalia Herrera', 'Camila Torres', 'Sofía Rodríguez', 'Gabriela Méndez',
+                                         'Carlos Andrés Pérez', 'Mariana López'))}
 
 
 def _precio_con_cupon(precio, porcentaje):
@@ -112,6 +126,7 @@ def _f(fecha):
     return fecha.strftime(FORMATO) if fecha else None
 
 
+@functools.lru_cache(maxsize=None)   # (se dibuja píxel por píxel: una vez alcanza para todos los servidores de una prueba)
 def _png_demo(ancho, alto, ventana=False):
     """Una «captura» inventada (PNG sin Qt): fondo oscuro, una barra arriba, dos paneles y una franja roja del error.
     ventana=True: la de la ventana de CineCaptions (5.73): la barra de arriba con el verde del programa."""
@@ -309,6 +324,7 @@ class Datos:
     dos servidores de prueba tengan exactamente los mismos datos)."""
     sin_app = False      # (2.11: como el admin.php de antes de las actualizaciones de la app de ventas)
     app_info = None      # (2.11: el version.json de pagos/ventas_app/; None: no hay ninguna versión publicada)
+    prefijo = 'CC-'      # (2.17: con qué empiezan las claves de este programa)
 
     def __init__(self, ahora=None, utc=False, pocos=False):
         self.utc = utc
@@ -660,6 +676,34 @@ class Datos:
         for tabla in (self.activaciones, self.cambios):
             for n, fila in enumerate(tabla, 1):
                 fila['id'] = n
+
+    # --- Los otros programas (app 2.17)
+    def como_programa(self, programa):
+        """Estos datos, como los de otro programa: sus claves, su precio y sus clientes (PROGRAMAS). Sin canjes de Gumroad
+        ni errores de clientes, como sus admin.php de verdad."""
+        self.prefijo, precio, nombres = PROGRAMAS[programa]
+        if nombres:
+            self._dejar_pocos(nombres)
+        self.canjes, self.errores, self.cupones = [], [], []
+        for lic in self.licencias:
+            lic['clave'] = self.prefijo + lic['clave'][3:]
+        for p in self.pedidos:
+            p.update(monto=precio if p['monto'] == PRECIO else precio // 2, cupon_id=None, cupon=None, descuento=None)
+        return self
+
+    def vender(self, nombre='Cliente Nuevo', monto=PRECIO, moneda='USD', estado='pagado'):
+        """Entra una venta ahora (lo que hace webhook.php al cobrar): su licencia y su pedido. Devuelve el pedido."""
+        ahora = _f(self.ahora())
+        lid, pid = max((l['id'] for l in self.licencias), default=0) + 1, max((p['id'] for p in self.pedidos), default=0) + 1
+        correo = _plano(nombre).replace(' ', '.') + '@example.com'
+        self.licencias.append({'id': lid, 'clave': self.prefijo + _clave(f'venta:{pid}:{nombre}')[3:], 'estado': 'activa',
+                               'limite': 2, 'correo': correo, 'nombre': nombre, 'creada': ahora, 'nota': None,
+                               'nota_fecha': None})
+        self.pedidos.append({'id': pid, 'token': f'{pid:032x}', 'checkout_id': f'ch_{pid:04d}nueva', 'estado': estado,
+                             'correo': correo, 'nombre': nombre, 'monto': monto, 'moneda': moneda, 'pago_ids': f'pa_{pid:04d}',
+                             'licencia_id': lid, 'correo_enviado': 1, 'creado': ahora, 'pagado': ahora, 'eliminada': None,
+                             'cupon_id': None, 'cupon': None, 'descuento': None})
+        return self.pedidos[-1]
 
     # --- Horas
     def ahora(self):
@@ -1559,7 +1603,7 @@ def atender(datos, entrada):
             return 400, {'error': 'La nota es muy larga: el máximo son 2000 caracteres.'}
         enviar = correo is not None and ('enviar_correo' not in entrada or _filtro_bool(entrada['enviar_correo']))
         lid = len(datos.licencias) + 1
-        lic = {'id': lid, 'clave': _clave(f'regalo:{lid}:{correo}'), 'estado': 'activa', 'limite': limite, 'correo': correo,
+        lic = {'id': lid, 'clave': datos.prefijo + _clave(f'regalo:{lid}:{correo}')[3:], 'estado': 'activa', 'limite': limite, 'correo': correo,
                'nombre': nombre or None, 'creada': _f(ahora), 'nota': nota or None, 'nota_fecha': _f(ahora) if nota else None}
         datos.licencias.append(lic)
         pid = len(datos.pedidos) + 1
@@ -1960,6 +2004,16 @@ class Manejador(BaseHTTPRequestHandler):
                 codigo, respuesta, cabeceras = atender_equipo_php(srv.datos, campos)
             return self._responder(codigo, respuesta, 'equipo.php', cabeceras)
         srv.claves_recibidas.append(self.headers.get('X-Admin-Clave'))
+        # App 2.17: ?programa=trailer|reservas|cineslide es el admin.php de ese otro programa, con sus propios datos
+        programa = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('programa', [''])[0]
+        if programa in srv.programas_caidos:   # (no contesta: corta la conexión, como un servidor que se cayó)
+            self._descontar()
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            return
         if srv.redirigir:
             self._descontar()
             self.send_response(302)
@@ -1973,7 +2027,10 @@ class Manejador(BaseHTTPRequestHandler):
             entrada = {}
         entrada = entrada if isinstance(entrada, dict) else {}
         accion = str(entrada.get('accion') or '')
-        srv.acciones_recibidas.append(accion)
+        if programa and programa not in PROGRAMAS:
+            return self._responder(404, {}, accion)   # (como si ese admin.php no estuviera subido)
+        # (las de los otros programas van aparte: acciones_recibidas son las del que se ve al abrir, CineCaptions)
+        (srv.acciones_programas[programa] if programa else srv.acciones_recibidas).append(accion)
         if srv.demora:
             time.sleep(srv.demora)
         with srv.candado:
@@ -1982,7 +2039,7 @@ class Manejador(BaseHTTPRequestHandler):
             if len(srv.fallos) >= srv.fallos_max:
                 return self._responder(429, {'error': 'Demasiados intentos con una clave incorrecta. Espera 15 minutos.'},
                                        accion, {'Retry-After': str(VENTANA_FALLOS)})
-            if srv.sin_configurar:
+            if srv.sin_configurar or programa in srv.programas_sin_configurar:
                 return self._responder(503, {'error': 'La app de ventas no está configurada en el servidor (falta admin_clave.php).'}, accion)
             if self.headers.get('X-Admin-Clave', '') != srv.clave:
                 srv.fallos.append(ahora)
@@ -2000,19 +2057,33 @@ class Manejador(BaseHTTPRequestHandler):
                 self.wfile.write(contenido)
                 return
             try:
-                codigo, respuesta = atender(srv.datos, entrada)
-                if srv.datos.viejo and codigo == 200:
+                codigo, respuesta = atender(srv.datos_de(programa), entrada)
+                if srv.datos_de(programa).viejo and codigo == 200:
                     respuesta = _sin_campos_nuevos(accion, respuesta)
             except Exception as error:  # igual que el catch de admin.php
                 print(f'[prueba] error interno: {error!r}', flush=True)
                 codigo, respuesta = 500, {'error': 'Error interno del servidor.'}
-        self._responder(codigo, respuesta, accion)
+        self._responder(codigo, respuesta, f'{accion} ({programa})' if programa else accion)
+
+
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def datos_de(self, programa=''):
+        """Los datos de ese programa ('' o 'cinecaptions': los de siempre, srv.datos). Los de los otros se arman la primera
+        vez que alguien los pide: la mayoría de las pruebas no los usa."""
+        if programa in ('', 'cinecaptions'):
+            return self.datos
+        with self.candado_programas:
+            if programa not in self.datos_programas:
+                self.datos_programas[programa] = Datos(**self.opciones_datos).como_programa(programa)
+            return self.datos_programas[programa]
 
 
 def crear(puerto=8799, clave=CLAVE, demora=0.0, sin_configurar=False, fallos_max=5, registro=False, utc=False,
           redirigir=None, viejo=False, github_caido=False, ahora=None, pocos=False, sin_errores=False, sin_fichas=False,
           sin_ventanas=False, sin_cupones=False, sin_borrar_errores=False, app=None, sin_app=False,
-          sin_crear_licencia=False):
+          sin_crear_licencia=False, programas_caidos=(), programas_sin_configurar=()):
     """Crea el servidor (sin arrancarlo). Sirve también para las pruebas automáticas.
     app (2.11): la versión nueva de la app de ventas, {'info': <version.json>, 'contenidos': {plataforma: bytes}};
     sin él, app_version dice que no hay ninguna. sin_app: como el admin.php de antes de las actualizaciones (2.10).
@@ -2023,10 +2094,15 @@ def crear(puerto=8799, clave=CLAVE, demora=0.0, sin_configurar=False, fallos_max
     pocos: casi sin datos (una venta en los últimos 30 días, sin canjes, avisos ni errores). sin_errores: como el
     admin.php de antes de la 5.71 de CineCaptions (con panel y lo demás, pero sin los errores de los clientes).
     sin_fichas: como el admin.php de la 5.71 (con los errores y las capturas, sin las fichas de los equipos de la 5.72).
-    sin_ventanas: como el admin.php de la 5.72 (con las fichas, sin la captura de la ventana de CineCaptions 5.73)."""
-    srv = ThreadingHTTPServer(('127.0.0.1', puerto), Manejador)
-    srv.daemon_threads = True
+    sin_ventanas: como el admin.php de la 5.72 (con las fichas, sin la captura de la ventana de CineCaptions 5.73).
+    programas_caidos y programas_sin_configurar (app 2.17): de los otros programas (PROGRAMAS), los que no contestan y los
+    que responden 503. Se pueden cambiar con el servidor andando: srv.programas_caidos.add('cineslide')."""
+    srv = Servidor(('127.0.0.1', puerto), Manejador)
+    srv.opciones_datos = {'ahora': ahora, 'utc': utc}
     srv.datos = Datos(ahora=ahora, utc=utc, pocos=pocos)
+    srv.datos_programas, srv.candado_programas = {}, threading.Lock()
+    srv.programas_caidos, srv.programas_sin_configurar = set(programas_caidos), set(programas_sin_configurar)
+    srv.acciones_programas = {p: [] for p in PROGRAMAS}   # la acción de cada petición a los otros programas
     srv.datos.viejo, srv.datos.github_caido, srv.datos.sin_errores = viejo, github_caido, sin_errores
     srv.datos.sin_fichas, srv.datos.sin_ventanas, srv.datos.sin_cupones = sin_fichas, sin_ventanas, sin_cupones
     srv.datos.sin_borrar_errores = sin_borrar_errores
@@ -2078,12 +2154,28 @@ def main():
                         help='como el admin.php publicado con la app 2.9 (sin errores_borrar)')
     parser.add_argument('--sin-crear-licencia', action='store_true',
                         help='como el admin.php publicado con la app 2.12 (sin licencia_crear)')
+    parser.add_argument('--programa-caido', action='append', default=[], choices=sorted(PROGRAMAS),
+                        help='ese programa no contesta (se puede repetir)')
+    parser.add_argument('--programa-sin-configurar', action='append', default=[], choices=sorted(PROGRAMAS),
+                        help='ese programa responde 503 (se puede repetir)')
+    parser.add_argument('--venta-cada', type=float, metavar='SEGUNDOS',
+                        help='entra una venta cada tantos segundos, una vez en cada programa (para ver el aviso y el confeti)')
     args = parser.parse_args()
     srv = crear(args.puerto, demora=args.demora, sin_configurar=args.sin_configurar, fallos_max=args.fallos_max, registro=True,
                 utc=args.utc, viejo=args.viejo, github_caido=args.github_caido, pocos=args.pocos,
                 sin_errores=args.sin_errores, sin_fichas=args.sin_fichas, sin_ventanas=args.sin_ventanas,
                 sin_cupones=args.sin_cupones, sin_borrar_errores=args.sin_borrar_errores,
-                sin_crear_licencia=args.sin_crear_licencia)
+                sin_crear_licencia=args.sin_crear_licencia, programas_caidos=args.programa_caido,
+                programas_sin_configurar=args.programa_sin_configurar)
+    if args.venta_cada:
+        def vender():
+            for n in range(10 ** 6):
+                time.sleep(args.venta_cada)
+                programa = ['cineslide', '', 'trailer', 'reservas'][n % 4]
+                with srv.candado:
+                    p = srv.datos_de(programa).vender(monto=PROGRAMAS[programa][1] if programa else PRECIO)
+                print(f"[prueba] entró una venta de {programa or 'cinecaptions'}: {p['monto'] / 100:.2f}", flush=True)
+        threading.Thread(target=vender, name='ventas-de-prueba', daemon=True).start()
     print(f'Servidor de prueba en http://127.0.0.1:{args.puerto}  (X-Admin-Clave: {CLAVE})', flush=True)
     try:
         srv.serve_forever()

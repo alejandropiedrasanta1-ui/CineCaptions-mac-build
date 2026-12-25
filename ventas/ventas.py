@@ -3,8 +3,10 @@
 CineCaptions Ventas: el programa de escritorio del dueño para ver las ventas y manejar las licencias.
 
 Habla con la API privada pagos/admin.php (POST con la cabecera X-Admin-Clave). Arriba, la isla del menú con las páginas:
-- Resumen: hoy, este mes, total, reembolsos, licencias y equipos activos en 30 días; la gráfica de ventas de cada día y
-  cuántos equipos ya tienen la última versión de CineCaptions;
+- Resumen: arriba, «Tus 4 programas» (2.17): lo que lleva hoy y este mes cada uno (CineCaptions, Tráiler automático, Cinema
+  Reservas y CineSlide) y los cuatro juntos; con un clic se ve ese programa. Debajo, los números del que se ve: hoy, este
+  mes, total, reembolsos, licencias y equipos activos en 30 días; la gráfica de ventas de cada día y cuántos equipos ya
+  tienen la última versión de CineCaptions;
 - Ventas (Recurrente) y Canjes de Gumroad: tablas que se pueden ordenar, filtrar, buscar y exportar a CSV, con la versión
   que usa cada cliente y cuándo abrió CineCaptions por última vez. Una venta se puede eliminar (clic en ella → «Eliminar
   venta» en el panel, o clic derecho): sale de la lista y de los totales pero no se borra, y se restaura desde el filtro
@@ -21,13 +23,16 @@ Habla con la API privada pagos/admin.php (POST con la cabecera X-Admin-Clave). A
   pagos/errores.php): por usuario (cada cliente con sus errores agrupados por equipo, los que tienen errores sin ver
   arriba) o todos juntos, con el informe técnico de cada uno. Cuando llega uno nuevo, la app avisa con una notificación
   de Windows (y el contador rojo de la isla).
+Una venta de CUALQUIERA de los 4 programas avisa (2.17), aunque se esté viendo otro y aunque haya entrado con la app cerrada:
+notificación del sistema (al hacerle clic se abre Ventas de ese programa), parpadeo en la barra de tareas y confeti.
 A la derecha, el panel de la licencia elegida: cliente (con «Editar»), clave, límite de equipos, cada equipo con su
 versión, notas internas, historial y las acciones (bloquear o reactivar, liberar equipos, reenviar la clave, avisar que
 actualice, consultar el pago en Recurrente, marcar como reembolsado).
 
 Las peticiones salen de UNA en una por una cola de un solo hilo (la ventana nunca se congela): admin.php anota cada
 petición en curso para su límite de intentos y varias a la vez podrían dar un 429 falso. «Actualizar» es una sola
-petición (la acción panel). Si el servidor publicado todavía es el anterior (sin las acciones nuevas), la app lo dice
+petición (la acción panel) al programa que se ve y, después, una muy ligera (resumen) a cada uno de los otros tres, por la
+misma cola. Si uno de esos tres falla, solo su tarjeta lo dice. Si el servidor publicado todavía es el anterior (sin las acciones nuevas), la app lo dice
 y sigue funcionando con lo que hay.
 
 La clave de administrador se guarda cifrada con DPAPI de Windows (solo este usuario de Windows puede leerla) en
@@ -36,10 +41,13 @@ clave, en ~/Library/Application Support/CineCaptions Ventas. El .dmg de Mac se a
 
 Desde la terminal:
   ventas.py --importar-clave archivo.txt   guarda la clave que está en ese archivo (cifrada) y sale, sin abrir la ventana
-  ventas.py --api http://127.0.0.1:8799    usa otra dirección de la API solo esta vez (por ejemplo, servidor_prueba.py)
+  ventas.py --api http://127.0.0.1:8799    usa otra dirección de la API solo esta vez (por ejemplo, servidor_prueba.py). Los
+                                           otros programas se le piden a esa misma dirección con ?programa=trailer (o
+                                           reservas, o cineslide): nunca a los servidores de verdad
   ventas.py --captura carpeta              carga los datos, guarda capturas PNG de cada página y de los diálogos y sale
                                            (revisión visual). SOLO LECTURA: nunca llama a una acción que cambie algo ni
-                                           manda correos. Funciona también con QT_QPA_PLATFORM=offscreen.
+                                           manda correos. Funciona también con QT_QPA_PLATFORM=offscreen. Sin --api, a los
+                                           otros tres programas no les pregunta nada.
   ventas.py --captura carpeta --ancho 1100 lo mismo, con la ventana de ese ancho (si no se dice, 1440)
 """
 import argparse
@@ -53,6 +61,7 @@ import ipaddress
 import json
 import math
 import os
+import random
 import re
 import secrets
 import socket
@@ -70,13 +79,13 @@ from pathlib import Path
 
 from PySide6.QtCore import (QAbstractTableModel, QByteArray, QDate, QEasingCurve, QEvent, QItemSelectionModel, QLibraryInfo,
                             QModelIndex, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, QRunnable, QSize,
-                            QSortFilterProxyModel, QStandardPaths, Qt, QThreadPool, QTimer, QTranslator, QUrl, Signal,
-                            Slot)
+                            QSortFilterProxyModel, QStandardPaths, Qt, QThreadPool, QTimer, QTranslator, QUrl,
+                            QVariantAnimation, Signal, Slot)
 from PySide6.QtGui import (QAction, QBrush, QColor, QConicalGradient, QDesktopServices, QFont, QFontDatabase,
                            QFontMetrics, QGuiApplication, QIcon, QImage, QIntValidator, QKeySequence, QLinearGradient,
                            QMouseEvent,
                            QPainter, QPainterPath, QPalette, QPen, QPixmap, QShortcut, QSyntaxHighlighter,
-                           QTextCharFormat, QTextCursor, QTextFrameFormat, QTextOption, QTextTable)
+                           QTextCharFormat, QTextCursor, QTextFrameFormat, QTextOption, QTextTable, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
                                QComboBox, QDateEdit, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect, QGridLayout,
                                QHBoxLayout,
@@ -88,7 +97,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from logo_ventas import icono_app, pixmap_logo   # ícono verde propio: no se confunde con el de CineCaptions
 
 APP = 'CineCaptions Ventas'
-VERSION = '2.16'   # (2.16: en «Crear licencia», la clave ya no sale cortada al generar otra —el recuadro tiene alto fijo y la ventana se mide con el texto de varias líneas—; 2.15: «Crear licencia» solo pide el programa: «Generar» y la clave sale en el mismo diálogo, grande, ya copiada y con «Copiar»; sin correo ni nombre; queda en Ventas de ese programa como «Licencia regalada» y, si es de otro programa, «Listo» lleva a sus ventas; 2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
+VERSION = '2.17'   # (2.17: «Tus 4 programas» arriba del Resumen —hoy y este mes de cada uno y de los cuatro juntos; un clic y se ve ese—; la app vigila los 4 en cada actualización y avisa de la venta de cualquiera, también si entró con la app cerrada: notificación que abre Ventas de ese programa, parpadeo y confeti con sus colores; los números cuentan hasta su valor y las barras de la gráfica crecen —nada se mueve si el sistema pide menos movimiento—; con --api, los otros programas también son del servidor de prueba; 2.16: en «Crear licencia», la clave ya no sale cortada al generar otra —el recuadro tiene alto fijo y la ventana se mide con el texto de varias líneas—; 2.15: «Crear licencia» solo pide el programa: «Generar» y la clave sale en el mismo diálogo, grande, ya copiada y con «Copiar»; sin correo ni nombre; queda en Ventas de ese programa como «Licencia regalada» y, si es de otro programa, «Listo» lleva a sus ventas; 2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
 API_POR_DEFECTO = 'https://cinecaptions.shop/pagos/admin.php'
 # 2.12: los productos que se ven con esta app (Configuración › Producto). Cada uno con su admin.php; la clave es la misma.
 PRODUCTOS = {'cinecaptions': ('CineCaptions', API_POR_DEFECTO),
@@ -98,13 +107,19 @@ PRODUCTOS = {'cinecaptions': ('CineCaptions', API_POR_DEFECTO),
 APIS_PRODUCTOS = {api for _n, api in PRODUCTOS.values()}
 # Los textos fijos (subtítulos) hablan de CineCaptions y de sus claves CC-: con otro producto, su nombre y su prefijo (si se sabe)
 PREFIJOS_CLAVE = {'cinecaptions': 'CC-', 'trailer': 'TA-', 'reservas': 'CR-', 'cineslide': 'CS-'}
+# 2.17: el color de cada programa, en su tarjeta de «Tus 4 programas» y en el confeti de sus ventas
+COLORES_PROGRAMA = {'cinecaptions': '#7c4dff', 'trailer': '#F2BE4A', 'reservas': '#FF4386', 'cineslide': '#FF8F2B'}
 SITIO = 'https://cinecaptions.shop'   # (2.8: el enlace de un cupón, si el servidor no manda el suyo)
-DESCARGA = 'https://github.com/AlejandroPiedrasanta/CineCaptions-releases/releases/latest'
+DESCARGA = 'https://github.com/alejandropiedrasanta1-ui/CineCaptions-releases/releases/latest'
 NOTA_CLAVE = ('Está en CineCaptions_claves\\admin_ventas.txt' if os.name == 'nt' else
               'Está en tu PC: CineCaptions_claves/admin_ventas.txt')   # (más largo, en Mac se cortaba)
 ESTE_EQUIPO = 'esta PC' if os.name == 'nt' else 'esta Mac'   # (en los textos: en Mac nunca «PC» ni «Windows»)
 CTRL = '⌘' if sys.platform == 'darwin' else 'Ctrl+'          # cómo se escribe el atajo (en Mac, Qt pasa «Ctrl+» a ⌘)
 AUTO_MS = 2 * 60 * 1000          # actualización automática: cada 2 minutos
+# 2.17: a los otros programas se les espera menos (están en la misma cola que lo que hace el dueño) y, si su servidor no
+# acepta la clave o no está listo, se descansa: cada clave mala cuenta para su bloqueo (5 en 15 minutos)
+ESPERA_PROGRAMA_S = 10
+PAUSA_CLAVE_S, PAUSA_SIN_CONFIGURAR_S = 15 * 60, 10 * 60
 LIMITE_LISTA = 1000              # filas por pedido (el máximo que acepta admin.php)
 DIAS_GRAFICA = 30                # la gráfica de ventas del Resumen
 VIGENCIA_VERSION_S = 10 * 60     # admin.php guarda 10 minutos lo que dice el version.json de GitHub
@@ -302,6 +317,14 @@ def dinero_html(centavos, moneda='USD'):
     numero, _, codigo = dinero(centavos, moneda).rpartition(' ')
     return (f'{html.escape(numero)}<span style="font-size:13px; font-weight:500; color:{TEXTO_TENUE}">'
             f'&nbsp;{html.escape(codigo)}</span>')
+
+
+def monto_breve(centavos, moneda='USD'):
+    """2.17: el monto sin el código cuando el símbolo ya dice la moneda: «$29.00», «Q229.00», «$350.00 MXN» (los otros
+    pesos también se escriben con $: esos llevan su código)."""
+    moneda = (moneda or 'USD').upper()
+    texto = dinero(centavos, moneda)
+    return texto.rpartition(' ')[0] if moneda == 'USD' or SIMBOLOS.get(moneda, '$') != '$' else texto
 
 
 def numero_html(n, unidad=''):
@@ -568,6 +591,77 @@ def venta_eliminada(venta):
     return not (pagado and str(pagado) > str(eliminada))
 
 
+def cuenta_de_ventas(resumen):
+    """2.17: lo que se guarda en config.json de cada API para saber si entró una venta (ver ventas_nuevas). «cobrado» es
+    todo lo que se cobró, también lo que después se reembolsó: así un reembolso no lo baja."""
+    v = resumen['ventas']
+    return {'pagadas': v['pagadas'], 'reembolsadas': v['reembolsadas'], 'eliminadas': v.get('eliminadas', 0),
+            'hoy': v['ventas_hoy'], 'cobrado': v['ingresos'] + v['monto_reembolsado']}
+
+
+def ventas_nuevas(antes, ahora, monedas=()):
+    """2.17: (cuántas ventas entraron entre dos cuenta_de_ventas, cuánto dejaron en centavos o None si no se sabe).
+    Un reembolso pasa una venta de «pagadas» a «reembolsadas»: por eso se suman, y ni la baja ni la venta que venga después
+    confunden. Eliminar y restaurar mueven «eliminadas», pero no se sabe si lo que se movió estaba pagado: lo que entró
+    queda entre dos números y decide si hoy hay más ventas que antes (así una venta restaurada en otra computadora no se
+    anuncia como nueva, y un pago eliminado que el cliente terminó pagando, sí). El monto solo se sabe con una moneda y sin
+    nada eliminado de por medio."""
+    cambio = {campo: entero(ahora.get(campo)) - entero(antes.get(campo)) for campo in ahora}
+    seguras = cambio['pagadas'] + cambio['reembolsadas']
+    menos, mas = sorted((seguras, seguras + cambio['eliminadas']))
+    n = max(0, min(mas, max(menos, cambio['hoy'])))
+    sabido = n and not cambio['eliminadas'] and len(monedas) == 1 and cambio['cobrado'] >= 0
+    return n, cambio['cobrado'] if sabido else None
+
+
+def estado_de_programa(error, elegido=False):
+    """2.17: (lo que dice su tarjeta en corto, la explicación de una línea) cuando no se pudo saber cómo va un programa.
+    elegido: es el que se está viendo (ahí una clave rechazada sí es la clave; en los otros, su servidor no está listo)."""
+    codigo = error.codigo if isinstance(error, ApiError) else None
+    if codigo == 0:
+        return 'Sin conexión', 'Se vuelve a intentar sola'
+    if codigo == 401 and elegido:
+        return 'Clave rechazada', 'Cámbiala en Configuración'
+    if codigo == 429:
+        return 'En pausa', 'Su servidor pide esperar'
+    if codigo in (400, 401, 404, 405) or codigo == 503 and 'configurad' in error.mensaje.casefold():
+        return 'Sin configurar', 'Su servidor no está listo'
+    return 'No responde', 'Se vuelve a intentar sola'
+
+
+def sumar_programas(programas):
+    """2.17: lo de los 4 juntos: {hoy, mes: [(moneda, centavos)] con el dólar primero, ventas_hoy, ventas_mes, fuera:
+    [(programa, por qué no cuenta)]}. Nunca suma monedas distintas: van por separado, y un programa que por dentro ya
+    mezcla varias (su admin.php manda una sola suma) queda fuera y se dice."""
+    hoy, mes, cuantas, fuera = {}, {}, {'ventas_hoy': 0, 'ventas_mes': 0}, []
+    for p in PRODUCTOS:
+        r = (programas.get(p) or {}).get('resumen')
+        if r is None:
+            fuera.append((p, (programas.get(p) or {}).get('estado') or 'Sin datos'))
+            continue
+        v, monedas = r['ventas'], r['monedas']
+        if len(monedas) > 1 and (v['ingresos_hoy'] or v['ingresos_mes']):
+            fuera.append((p, 'Varias monedas'))
+            continue
+        for suma, campo in ((hoy, 'ingresos_hoy'), (mes, 'ingresos_mes')):
+            if v[campo]:
+                moneda = monedas[0] if monedas else 'USD'
+                suma[moneda] = suma.get(moneda, 0) + v[campo]
+        for campo in cuantas:
+            cuantas[campo] += v[campo]
+
+    def en_orden(suma):
+        return sorted(suma.items(), key=lambda x: (x[0] != 'USD', -x[1])) or [('USD', 0)]
+    return {'hoy': en_orden(hoy), 'mes': en_orden(mes), **cuantas, 'fuera': fuera}
+
+
+def api_de_programa(base, producto):
+    """2.17: con --api (servidor_prueba.py), la dirección de cada programa: la misma, con ?programa=trailer… (sin nada es
+    CineCaptions). Así cambiar de programa o vigilar los otros nunca llega a un servidor de verdad."""
+    base = re.sub(r'[?&]programa=[a-z]*$', '', base)
+    return base if producto == 'cinecaptions' else f"{base}{'&' if '?' in base else '?'}programa={producto}"
+
+
 def es_local(host):
     host = (host or '').strip('[]').lower()
     if host == 'localhost' or host.endswith('.localhost'):
@@ -789,8 +883,12 @@ class Configuracion:
 
     @property
     def api(self):
-        if self.producto != 'cinecaptions':   # 2.12: la API de ese producto (--api sigue mandando para pruebas)
-            return PRODUCTOS[self.producto][1]
+        return self.api_de(self.producto)
+
+    def api_de(self, producto):
+        """El admin.php de ese programa (2.17: también de los que no se están viendo)."""
+        if producto != 'cinecaptions':   # 2.12: la API de ese producto (--api sigue mandando para pruebas)
+            return PRODUCTOS[producto][1]
         url = self.datos.get('api')
         if isinstance(url, str) and url.strip():
             try:
@@ -1260,7 +1358,9 @@ def normalizar_resumen(r):
     licencias = {k: entero(v) for k, v in tabla('licencias').items()}
     licencias.setdefault('activas', 0)
     licencias.setdefault('bloqueadas', 0)
-    return {'ventas': ventas, 'licencias': licencias, 'equipos': entero(r.get('equipos')), 'canjes': entero(r.get('canjes')),
+    # (2.17: completo: False si no vinieron los totales; con esos ceros no se cuentan ventas nuevas)
+    return {'completo': 'pagadas' in tabla('ventas'),
+            'ventas': ventas, 'licencias': licencias, 'equipos': entero(r.get('equipos')), 'canjes': entero(r.get('canjes')),
             'monedas': [str(m).upper() for m in (r.get('monedas') or []) if m],
             'hora_servidor': texto_o_nada(r.get('hora_servidor')), 'versiones': _versiones_de(r)}
 
@@ -2394,6 +2494,151 @@ class FiltroVentanas(QObject):
         return False
 
 
+# ---------------------------------------------------------------- Movimiento (2.17)
+
+def menos_movimiento():
+    """¿El sistema pide menos movimiento? Windows: Configuración › Accesibilidad › Efectos visuales › Efectos de animación
+    apagado; Mac: «Reducir movimiento». Qt lo dice desde la 6.11; con uno de antes, en Windows se le pregunta al sistema."""
+    try:
+        pistas = QGuiApplication.styleHints()   # (en su variable: encadenado, PySide borra las de accesibilidad antes de leerlas)
+        accesibilidad = pistas.accessibility()
+        if accesibilidad.motionPreference() == Qt.MotionPreference.ReducedMotion:
+            return True
+    except (AttributeError, RuntimeError):
+        pass
+    if os.name == 'nt':
+        try:
+            animar = ctypes.c_int(1)
+            if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(animar), 0):   # SPI_GETCLIENTAREAANIMATION
+                return not animar.value
+        except (OSError, AttributeError):
+            pass
+    return False
+
+
+class Contador(QVariantAnimation):
+    """2.17: un número grande que cuenta hasta su valor (~600 ms) y solo cuando cambia. pintar(n) lo muestra; paso: de
+    cuánto en cuánto sube (100 = dólares enteros, sin centavos bailando); el final siempre es el valor exacto."""
+
+    def __init__(self, padre, pintar, paso=1):
+        super().__init__(padre)
+        self._pintar, self._escalon = pintar, paso
+        self.valor, self.mostrado, self._desde = None, 0, 0
+        self.setDuration(600)
+        self.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.setStartValue(0.0)
+        self.setEndValue(1.0)
+        self.valueChanged.connect(self._avanzar)
+
+    def poner(self, n, animar):
+        if n == self.valor:   # (el mismo: ni vuelve a contar ni corta la cuenta que va)
+            self._fijar(self.mostrado)
+            return
+        self.stop()
+        self._desde, self.valor = self.mostrado, n
+        self._fijar(self._desde if animar else n)
+        if animar:
+            self.start()
+
+    def olvidar(self):
+        """Sin valor («—»): el siguiente cuenta desde cero."""
+        self.stop()
+        self.valor, self.mostrado = None, 0
+
+    def _avanzar(self, parte):
+        if self.valor is not None:
+            medio = self._desde + (self.valor - self._desde) * parte
+            self._fijar(self.valor if parte >= 1 else round(medio / self._escalon) * self._escalon)
+
+    def _fijar(self, n):
+        self.mostrado = n
+        self._pintar(n)
+
+
+class Confeti(QWidget):
+    """2.17: la celebración de una venta: dos ráfagas de papelitos desde las esquinas de abajo, con gravedad y giro, encima
+    de toda la ventana (~2 s). No tapa los clics ni el teclado y se destruye sola al terminar. La posición de cada papelito
+    sale del reloj (no de cuántos cuadros se pintaron): en una PC lenta dura lo mismo."""
+    PIEZAS, SEGUNDOS = 120, 2.1
+
+    def __init__(self, ventana, colores, al_terminar=None):
+        super().__init__(ventana)
+        self._al_terminar, self._piezas, self._fin = al_terminar, [], 0.0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setGeometry(ventana.rect())
+        self._reloj = QTimer(self)
+        self._reloj.setInterval(16)
+        self._reloj.setTimerType(Qt.TimerType.PreciseTimer)
+        self._reloj.timeout.connect(self._mover)
+        self.lanzar(colores)
+        self.show()
+        self.raise_()
+        self._reloj.start()
+
+    def lanzar(self, colores):
+        """Una ráfaga (otra venta mientras cae la anterior suma la suya, sin otra capa encima)."""
+        ahora, alto = time.monotonic(), max(200, self.height())
+        self._fin = ahora + self.SEGUNDOS
+        pinceles = [QBrush(QColor(c)) for c in colores]
+        for i in range(self.PIEZAS):
+            lado = 1 if i % 2 else -1   # (la mitad desde cada esquina, hacia el centro)
+            self._piezas.append({
+                'nace': ahora + random.uniform(0, 0.16), 'x': 0.5 + 0.52 * lado, 'y': random.uniform(0.86, 1.02),
+                'vx': -lado * random.uniform(0.10, 0.62), 'sube': math.sqrt(2 * 1.9 * random.uniform(0.35, 0.92)),
+                'ancho': random.uniform(6, 11) * min(1.5, max(1.0, alto / 900)), 'largo': random.uniform(0.9, 1.75),
+                'angulo': random.uniform(0, 360), 'giro': random.choice((-1, 1)) * random.uniform(160, 640),
+                'voltea': random.uniform(5, 14), 'redondo': random.random() < 0.22, 'pincel': random.choice(pinceles)})
+
+    def cuantos(self):
+        return len(self._piezas)
+
+    def _mover(self):
+        if time.monotonic() >= self._fin:
+            self.terminar()
+        else:
+            self.update()
+
+    def terminar(self):
+        self._reloj.stop()
+        self.hide()
+        avisar, self._al_terminar = self._al_terminar, None
+        if avisar:
+            avisar()
+        self.deleteLater()
+
+    def paintEvent(self, _evento):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        ahora, ancho, alto = time.monotonic(), self.width(), self.height()
+        for c in self._piezas:
+            t = ahora - c['nace']
+            if not 0 <= t < self.SEGUNDOS:
+                continue
+            # (todo en partes de la ventana: chica o grande, el vuelo dura lo mismo. 1.9 es la gravedad, en altos/s²)
+            x, y = (c['x'] + c['vx'] * t * (1 - 0.18 * t)) * ancho, (c['y'] - c['sube'] * t + 0.95 * t * t) * alto
+            if y > alto + 20:
+                continue
+            giro, voltea = math.radians(c['angulo'] + c['giro'] * t), max(0.12, abs(math.cos(c['voltea'] * t)))
+            coseno, seno = math.cos(giro), math.sin(giro)   # (girar y aplastar —el papelito que da vueltas en el aire—)
+            p.setTransform(QTransform(coseno, seno, -seno * voltea, coseno * voltea, x, y))
+            if t > self.SEGUNDOS - 0.45:   # (al final se desvanece)
+                p.setOpacity((self.SEGUNDOS - t) / 0.45)
+            p.setBrush(c['pincel'])
+            w, h = c['ancho'], c['ancho'] * (1 if c['redondo'] else c['largo'])
+            (p.drawEllipse if c['redondo'] else p.drawRect)(QRectF(-w / 2, -h / 2, w, h))
+            p.setOpacity(1)
+
+
+def colores_confeti(producto):
+    """Los papelitos de un programa: su color, dos más claros, uno más oscuro y blanco."""
+    base = COLORES_PROGRAMA.get(producto, VIOLETA)
+    return [base, base, mezclar_color(base, '#ffffff', 0.35), mezclar_color(base, '#ffffff', 0.65),
+            mezclar_color(base, '#000000', 0.25), '#ffffff']
+
+
 # ---------------------------------------------------------------- Piezas de la ventana
 
 def etiqueta(texto='', nombre=None, plano=True, espaciado=False, seleccionable=False):
@@ -2642,10 +2887,14 @@ class TituloMarca(QWidget):
 
 
 class Tarjeta(QFrame):
-    """Una tarjeta del resumen: título chico, valor grande y una línea de detalle."""
+    """Una tarjeta del resumen: título chico, valor grande y una línea de detalle. 2.17: el valor puede contar hasta su
+    número (ver poner); anima() dice si hay movimiento (lo pone la ventana: en las capturas, nunca)."""
 
     def __init__(self, titulo, destacada=False):
         super().__init__()
+        self.anima = lambda: False
+        self._formato = str
+        self._contador = Contador(self, lambda n: self.valor.setText(self._formato(n)))
         self.setObjectName('tarjeta')
         self.setProperty('destacada', destacada)
         lay = QVBoxLayout(self)
@@ -2661,9 +2910,15 @@ class Tarjeta(QFrame):
         lay.addWidget(self.detalle)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def poner(self, valor_html, detalle, color=None, ayuda='', apagada=False):
-        """apagada: el valor es cero (sale más tenue: lo que sí tiene números resalta)."""
-        self.valor.setText(valor_html)
+    def poner(self, valor, detalle, color=None, ayuda='', apagada=False, formato=None, paso=1):
+        """valor: el texto ya listo o, con formato (2.17), un número que cuenta hasta ahí: formato(n) → el texto.
+        apagada: el valor es cero (sale más tenue: lo que sí tiene números resalta)."""
+        if formato is None:
+            self._contador.olvidar()
+            self.valor.setText(valor)
+        else:
+            self._formato, self._contador._escalon = formato, paso
+            self._contador.poner(valor, self.anima() and self.isVisible())
         if bool(self.valor.property('apagada')) != apagada:
             self.valor.setProperty('apagada', apagada)
             repulir(self.valor)
@@ -3986,24 +4241,44 @@ class GraficaVentas(QWidget):
     """Los ingresos de cada día en barras. Al pasar el mouse, la barra se ilumina y sale un globito con el monto, las
     ventas y los reembolsos de ese día. Un puntito naranja debajo marca los días con reembolsos. Con pocos días con
     ventas (POCAS o menos) cada barra lleva su monto arriba y la escala deja aire para ese número; sin ventas en el
-    período, la escala queda tenue y lo dice en el centro. Mientras carga se ven las líneas de la escala (no salta)."""
+    período, la escala queda tenue y lo dice en el centro. Mientras carga se ven las líneas de la escala (no salta).
+    2.17: al cargar o al cambiar de programa las barras crecen desde abajo, de izquierda a derecha (si anima() dice que sí;
+    la actualización de cada 2 minutos no las vuelve a mover)."""
     POCAS = 6
 
     def __init__(self):
         super().__init__()
         self.dias, self.moneda, self.mensaje = [], 'USD', 'Cargando…'
         self._encima = None
+        self.anima = lambda: False
+        self._crecer = QVariantAnimation(self)
+        self._crecer.setDuration(750)
+        self._crecer.setStartValue(0.0)
+        self._crecer.setEndValue(1.0)
+        self._crecer.valueChanged.connect(lambda _parte: self.update())
         self.setMouseTracking(True)
         self.setMinimumHeight(210)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def poner(self, dias, moneda='USD'):
+        nueva = not self.dias   # (venía de «Cargando…»: la primera carga u otro programa)
         self.dias, self.moneda, self.mensaje, self._encima = list(dias), moneda or 'USD', '', None
+        if nueva and self.dias and self.anima() and self.isVisible():
+            self._crecer.start()
         self.update()
 
     def vaciar(self, mensaje):
+        self._crecer.stop()
         self.dias, self.mensaje, self._encima = [], mensaje, None
         self.update()
+
+    def crecida(self, i):
+        """Cuánto creció la barra del día i, de 0 a 1 (1 si no hay animación). La primera empieza antes que la última."""
+        if self._crecer.state() != QVariantAnimation.State.Running:
+            return 1.0
+        parte = self._crecer.currentTime() / self._crecer.duration()
+        t = de_0_a_1((parte - 0.45 * i / max(1, len(self.dias) - 1)) / 0.55)
+        return 1 - (1 - t) ** 3
 
     def _area(self):
         return QRectF(54, 16, max(10.0, self.width() - 54 - 6), max(10.0, self.height() - 16 - 30))
@@ -4087,7 +4362,8 @@ class GraficaVentas(QWidget):
         fe = fuente(11, QFont.Weight.DemiBold, cifras=True)
         for i, d in enumerate(self.dias):
             x = area.left() + ranura * i + (ranura - ancho) / 2
-            alto = area.height() * (d['ingresos'] / 100) / tope
+            crecida = self.crecida(i)
+            alto = area.height() * (d['ingresos'] / 100) / tope * crecida
             if d['ingresos'] > 0:
                 alto = max(alto, 3.0)
                 radio = min(4.0, ancho / 2, alto)
@@ -4105,7 +4381,9 @@ class GraficaVentas(QWidget):
                     w = QFontMetrics(fe).horizontalAdvance(texto) + 4
                     cx = min(max(x + ancho / 2, w / 2), self.width() - w / 2)
                     p.setFont(fe)
-                    p.setPen(QColor(TEXTO_SUAVE))
+                    color = QColor(TEXTO_SUAVE)
+                    color.setAlphaF(crecida)   # (el monto aparece con su barra)
+                    p.setPen(color)
                     p.drawText(QRectF(cx - w / 2, arriba - 20, w, 16), Qt.AlignmentFlag.AlignCenter, texto)
             else:   # día sin ventas: una rayita para que el día se vea
                 p.setPen(Qt.PenStyle.NoPen)
@@ -4886,8 +5164,9 @@ def pintar_monto(p, derecha, base, texto, f, color):
 
 class FilaReciente(QAbstractButton):
     """Una venta en «Últimas ventas» del Resumen: cliente, cuándo y el monto. Con un clic (o Tab y espacio) se abre en
-    Ventas. Sin venta (None) es una fila gris de «cargando», del mismo alto: al llegar los datos nada salta."""
-    ALTO = 48
+    Ventas. Sin venta (None) es una fila gris de «cargando», del mismo alto: al llegar los datos nada salta.
+    (2.17: de 48 a 44 de alto: con «Tus 4 programas» arriba siguen cabiendo seis en la ventana de siempre.)"""
+    ALTO = 44
 
     def __init__(self, venta=None):
         super().__init__()
@@ -4921,8 +5200,8 @@ class FilaReciente(QAbstractButton):
         if self.venta is None:   # cargando: el punto, el nombre, la fecha y el monto como rayitas grises
             p.setBrush(QColor('#1e1d27'))
             p.drawEllipse(QPointF(12, r.center().y()), 3.5, 3.5)
-            p.drawRoundedRect(QRectF(28, 13, min(150.0, r.width() * 0.38), 9), 4.5, 4.5)
-            p.drawRoundedRect(QRectF(28, 28, min(96.0, r.width() * 0.24), 8), 4, 4)
+            p.drawRoundedRect(QRectF(28, 11, min(150.0, r.width() * 0.38), 9), 4.5, 4.5)
+            p.drawRoundedRect(QRectF(28, 26, min(96.0, r.width() * 0.24), 8), 4, 4)
             p.drawRoundedRect(QRectF(r.width() - 12 - 64, r.center().y() - 4.5, 64, 9), 4.5, 4.5)
             return
         if self.isDown() or self._encima:
@@ -4948,17 +5227,296 @@ class FilaReciente(QAbstractButton):
         izquierda, derecha = 28, r.width() - 12 - ancho_monto - 16
         p.setFont(f1)
         p.setPen(QColor(TEXTO))
-        p.drawText(QRectF(izquierda, 6, derecha - izquierda, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        p.drawText(QRectF(izquierda, 4, derecha - izquierda, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    QFontMetrics(f1).elidedText(v['nombre'] or v['correo'] or ('Licencia regalada' if venta_regalada(v) else 'Sin nombre'), Qt.TextElideMode.ElideRight,
                                                int(derecha - izquierda)))
         p.setFont(f2)
         p.setPen(QColor(TEXTO_TENUE))
         abajo = f"{fecha_corta(v['pagado'] or v['creado'])} · {texto}"
-        p.drawText(QRectF(izquierda, 25, derecha - izquierda, 17), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        p.drawText(QRectF(izquierda, 23, derecha - izquierda, 17), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    QFontMetrics(f2).elidedText(abajo, Qt.TextElideMode.ElideRight, int(derecha - izquierda)))
         fm = QFontMetrics(fmonto)
         pintar_monto(p, r.width() - 12, r.center().y() + (fm.ascent() - fm.descent()) / 2, monto, fmonto,
                      TEXTO if v['estado'] == 'pagado' else TEXTO_TENUE)
+
+
+# ---------------------------------------------------------------- «Tus 4 programas», arriba del Resumen (2.17)
+
+class TarjetaHoy(QAbstractButton):
+    """Una tarjeta de la franja «Tus 4 programas»: nombre, lo de hoy en grande, cuántas ventas y lo del mes. Dibujada: el
+    número se achica hasta caber y cada línea tiene versiones más cortas, así ningún texto sale cortado. Con lugar (ANCHA)
+    lo del mes va a la derecha; si no, en su propia línea."""
+    ANCHA = 236
+    ALTO_ANCHA, ALTO_ANGOSTA = 92, 110
+
+    def __init__(self, titulo, color):
+        super().__init__()
+        self.titulo, self.color = titulo, color
+        self.marcada = self._encima = False
+        self.moneda, self.estado, self.explicacion = 'USD', 'Cargando…', ''
+        self.ventas, self.mes = (), ()   # cada una, sus textos del más largo al más corto (el mes, solo los montos)
+        self._contador = Contador(self, lambda _n: self.update(), paso=100)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(150)
+
+    def poner_estado(self, estado, explicacion=''):
+        """Sin números: por qué («Cargando…», «Sin conexión», «Sin configurar»…)."""
+        self._contador.olvidar()
+        self.estado, self.explicacion = estado, explicacion
+        self.update()
+
+    def poner_numeros(self, centavos, moneda, ventas, mes, animar=False):
+        if moneda != self.moneda:
+            self._contador.olvidar()
+        self.estado, self.explicacion, self.moneda, self.ventas, self.mes = '', '', moneda, tuple(ventas), tuple(mes)
+        self._contador.poner(centavos, animar and self.isVisible())
+        self.update()
+
+    def monto(self):
+        """Lo que dice en grande ahora mismo."""
+        return self.estado or monto_breve(self._contador.mostrado, self.moneda)
+
+    def ancha(self):
+        return self.width() >= self.ANCHA
+
+    def enterEvent(self, evento):
+        self._encima = True
+        self.update()
+        super().enterEvent(evento)
+
+    def leaveEvent(self, evento):
+        self._encima = False
+        self.update()
+        super().leaveEvent(evento)
+
+    @staticmethod
+    def _que_quepa(textos, f, ancho):
+        """El primero que cabe entero (si ninguno, el último con «…»)."""
+        fm = QFontMetrics(f)
+        for texto in textos:
+            if fm.horizontalAdvance(texto) <= ancho:
+                return texto
+        return fm.elidedText(textos[-1], Qt.TextElideMode.ElideRight, int(ancho)) if textos else ''
+
+    def lineas(self):
+        """Lo que se dibuja: [(texto, fuente, color, rectángulo, alineación)] (las pruebas miran que todo quepa)."""
+        izq, der = Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignRight
+        x, w = 16.0, self.width() - 32.0
+        f_titulo, f12 = fuente(13, QFont.Weight.DemiBold), fuente(12, cifras=True)
+        libre = w - 14 - (22 if self.marcada else 0)
+        lineas = [(self._que_quepa((self.titulo,), f_titulo, libre), f_titulo, TEXTO if self.marcada else TEXTO_SUAVE,
+                   QRectF(x + 14, 11, libre, 18), izq)]
+        if self.estado:
+            tenue = self.estado in ('Cargando…', 'Sin consultar', 'Sin datos')
+            f = fuente(16, QFont.Weight.DemiBold)
+            lineas.append((self._que_quepa((self.estado,), f, w), f, TEXTO_TENUE if tenue else AVISO, QRectF(x, 33, w, 28), izq))
+            if self.explicacion:
+                lineas.append((self._que_quepa((self.explicacion, 'Ver más'), f12, w), f12, TEXTO_TENUE,
+                               QRectF(x, 63, w, 17), izq))
+            return lineas
+        monto, final = self.monto(), monto_breve(self._contador.valor or 0, self.moneda)
+        # (el tamaño, con el número final: no cambia mientras cuenta)
+        f = next((g for g in (fuente(px, QFont.Weight.DemiBold, cifras=True) for px in (24, 22, 20, 18, 16, 14))
+                  if QFontMetrics(g).horizontalAdvance(final) <= w), fuente(12, QFont.Weight.DemiBold, cifras=True))
+        lineas.append((monto, f, TEXTO if self._contador.valor else TEXTO_TENUE, QRectF(x, 31, w, 30), izq))
+        if self.ancha():
+            f_mes = fuente(14, QFont.Weight.DemiBold, cifras=True)
+            queda = w - QFontMetrics(f).horizontalAdvance(final) - 14
+            texto = next((m for m in self.mes if QFontMetrics(f_mes).horizontalAdvance(m) <= queda), None)
+            if texto is not None:
+                abajo = self._que_quepa(self.ventas, f12, w - 66)
+                lineas += [(abajo, f12, TEXTO_SUAVE, QRectF(x, 63, w - 62, 17), izq),
+                           (texto, f_mes, TEXTO_SUAVE, QRectF(x + w - queda, 35, queda, 26), der),
+                           ('este mes', f12, TEXTO_TENUE, QRectF(x + w - 60, 63, 60, 17), der)]
+                return lineas
+            mes = [x for m in self.mes for x in (f'{self.ventas[-1]} · {m} este mes', f'{self.ventas[-1]} · mes {m}')]
+            mes.append(f'{self.mes[-1]} este mes')
+            return lineas + [(self._que_quepa(mes, f12, w), f12, TEXTO_SUAVE, QRectF(x, 63, w, 17), izq)]
+        mes = [f'{m} este mes' for m in self.mes]
+        return lineas + [(self._que_quepa(self.ventas, f12, w), f12, TEXTO_SUAVE, QRectF(x, 63, w, 17), izq),
+                         (self._que_quepa(mes, f12, w), f12, TEXTO_TENUE, QRectF(x, 81, w, 17), izq)]
+
+    def _pintar_fondo(self, p, r):
+        p.setPen(QPen(QColor(BORDE), 1))
+        p.setBrush(QColor(SUPERFICIE))
+        p.drawRoundedRect(r, RADIO, RADIO)
+
+    def _pintar_marca(self, p):
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self.color))
+        p.drawEllipse(QPointF(20, 20.5), 4, 4)
+
+    def paintEvent(self, _evento):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        self._pintar_fondo(p, QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+        self._pintar_marca(p)
+        for texto, f, color, caja, lado in self.lineas():
+            p.setFont(f)
+            p.setPen(QColor(color))
+            p.drawText(caja, lado | Qt.AlignmentFlag.AlignVCenter, texto)
+
+
+class TarjetaPrograma(TarjetaHoy):
+    """Un programa: con un clic (o Tab y espacio o Enter) la app pasa a verlo. La del que se ve lleva su color en el fondo y
+    el borde, y un ojito."""
+
+    def __init__(self, producto):
+        super().__init__(PRODUCTOS[producto][0], COLORES_PROGRAMA[producto])
+        self.producto = producto
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._ojo = pintar_icono('ojo', mezclar_color(self.color, '#ffffff', 0.4), 16)
+        self.poner(None, False)
+
+    def poner(self, datos, marcada, animar=False):
+        """datos: {resumen, estado, explicacion, motivo} (None: todavía nada)."""
+        self.marcada = marcada
+        datos = datos or {}
+        r = datos.get('resumen')
+        if r is None:
+            self.poner_estado(datos.get('estado') or 'Cargando…', datos.get('explicacion') or '')
+            partes = [datos.get('motivo') or self.explicacion or 'Pidiendo sus ventas…']
+        else:
+            v, monedas = r['ventas'], r['monedas']
+            moneda = monedas[0] if len(monedas) == 1 else 'USD'
+            ventas = [plural(v['ventas_hoy'], 'venta hoy', 'ventas hoy') if v['ventas_hoy'] else 'Sin ventas hoy']
+            mes = monto_breve(v['ingresos_mes'], moneda)
+            if len(monedas) > 1:   # (su admin.php ya las trae sumadas, como en las tarjetas de abajo: se dice)
+                ventas = [f'{ventas[0]} · varias monedas', 'Varias monedas']
+            self.poner_numeros(v['ingresos_hoy'], moneda, ventas, (mes,), animar)
+            partes = [f"Hoy: {dinero(v['ingresos_hoy'], moneda)} · {plural(v['ventas_hoy'], 'venta', 'ventas')}",
+                      f"Este mes: {dinero(v['ingresos_mes'], moneda)} · {plural(v['ventas_mes'], 'venta', 'ventas')}",
+                      f"Total: {dinero(v['ingresos'], moneda)} · {plural(v['pagadas'], 'venta', 'ventas')}"]
+            if len(monedas) > 1:
+                partes.append(f"Suma de varias monedas: {', '.join(monedas)}")
+        final = 'Es el que estás viendo.' if marcada else 'Clic para verlo.'
+        self.setToolTip('\n'.join([self.titulo, *partes, final]))
+        self.setAccessibleName(f"{self.titulo}{' (el que estás viendo)' if marcada else ''}: "
+                               + (self.estado or '; '.join(partes[:2])))
+        self.setAccessibleDescription(final)
+
+    def keyPressEvent(self, evento):
+        if evento.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):   # (un QAbstractButton solo entiende el espacio)
+            self.click()
+        else:
+            super().keyPressEvent(evento)
+
+    def _pintar_fondo(self, p, r):
+        encima = self._encima or self.isDown()
+        color = QColor(self.color)
+        if self.marcada:
+            fondo = QLinearGradient(r.topLeft(), r.bottomRight())
+            fondo.setColorAt(0, mezclar_color(SUPERFICIE, color, 0.26))
+            fondo.setColorAt(1, mezclar_color(SUPERFICIE, color, 0.07))
+            p.setBrush(QBrush(fondo))
+            p.setPen(QPen(mezclar_color(SUPERFICIE, color, 0.75), 1.4))
+        else:
+            p.setBrush(mezclar_color(ENCIMA, color, 0.05) if encima else QColor(SUPERFICIE))
+            p.setPen(QPen(mezclar_color(BORDE_FUERTE, color, 0.45) if encima else QColor(BORDE), 1))
+        p.drawRoundedRect(r, RADIO, RADIO)
+        if self.hasFocus():   # (llegó con Tab: un anillo claro por dentro, que se ve también sobre su propio color)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(VIOLETA_CLARO), 2))
+            p.drawRoundedRect(r.adjusted(3, 3, -3, -3), RADIO - 3, RADIO - 3)
+
+    def _pintar_marca(self, p):
+        super()._pintar_marca(p)
+        if self.marcada:
+            p.drawPixmap(QPointF(self.width() - 16 - 16, 12), self._ojo)
+
+
+class TarjetaJuntos(TarjetaHoy):
+    """Los 4 programas juntos: no es un botón. Las monedas distintas van por separado y, si alguno no se pudo contar, el
+    título lo dice («3 de 4 programas»)."""
+
+    def __init__(self):
+        super().__init__(f'Tus {len(PRODUCTOS)} programas', TEXTO)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.faltan = []
+
+    def mousePressEvent(self, evento):
+        evento.ignore()
+
+    def poner(self, programas, animar=False):
+        s = sumar_programas(programas)
+        todos = len(PRODUCTOS)
+        cargando = [p for p, porque in s['fuera'] if porque == 'Cargando…']
+        self.faltan = [(p, porque) for p, porque in s['fuera'] if porque != 'Cargando…']
+        self.titulo = f'{todos - len(s["fuera"])} de {todos} programas' if self.faltan else f'Tus {todos} programas'
+        if len(s['fuera']) == todos:
+            self.titulo = f'Tus {todos} programas'
+            self.poner_estado('Cargando…' if cargando else 'Sin datos')
+            self.setToolTip('')
+            return
+        moneda, centavos = s['hoy'][0]
+        ventas = [plural(s['ventas_hoy'], 'venta hoy', 'ventas hoy') if s['ventas_hoy'] else 'Sin ventas hoy']
+        otras = ' + '.join(monto_breve(c, m) for m, c in s['hoy'][1:])
+        if otras:
+            ventas = [f'+ {otras} · {ventas[0]}', f'+ {otras} hoy', 'y otras monedas']
+        mes = [' + '.join(monto_breve(c, m) for m, c in s['mes'])]
+        if len(s['mes']) > 1:
+            mes.append('Varias monedas')
+        self.poner_numeros(centavos, moneda, ventas, mes, animar)
+        self.setToolTip('\n'.join(
+            ['Los programas juntos' if self.faltan else f'Los {todos} programas juntos',
+             f"Hoy: {' + '.join(dinero(c, m) for m, c in s['hoy'])} · {plural(s['ventas_hoy'], 'venta', 'ventas')}",
+             f"Este mes: {' + '.join(dinero(c, m) for m, c in s['mes'])} · {plural(s['ventas_mes'], 'venta', 'ventas')}"]
+            + [f'Sin contar {PRODUCTOS[p][0]}: {porque.lower()}' for p, porque in self.faltan]))
+        self.setAccessibleName(self.toolTip().replace('\n', '; '))
+
+    def _pintar_fondo(self, p, r):
+        fondo = QLinearGradient(r.topLeft(), r.bottomRight())
+        fondo.setColorAt(0, QColor(SUPERFICIE_2))
+        fondo.setColorAt(1, QColor(SUPERFICIE))
+        p.setPen(QPen(QColor(BORDE_FUERTE), 1))
+        p.setBrush(QBrush(fondo))
+        p.drawRoundedRect(r, RADIO, RADIO)
+
+    def _pintar_marca(self, p):
+        """Los cuatro colores en un anillito (o, si falta alguno, con el suyo apagado)."""
+        fuera = {x for x, _porque in self.faltan}
+        for i, producto in enumerate(PRODUCTOS):
+            lapiz = QPen(QColor(BORDE_FUERTE if producto in fuera else COLORES_PROGRAMA[producto]), 2.4)
+            lapiz.setCapStyle(Qt.PenCapStyle.FlatCap)
+            p.setPen(lapiz)
+            p.drawArc(QRectF(16.4, 16.9, 7.2, 7.2), (90 - 90 * (i + 1) + 8) * 16, 74 * 16)
+
+
+class FranjaProgramas(QWidget):
+    """La fila de arriba del Resumen: los 4 juntos y una tarjeta por programa, todas del mismo ancho."""
+    elegida = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        self.juntos = TarjetaJuntos()
+        self.tarjetas = {p: TarjetaPrograma(p) for p in PRODUCTOS}
+        for t in (self.juntos, *self.tarjetas.values()):
+            lay.addWidget(t, 1)
+        for p, t in self.tarjetas.items():
+            t.clicked.connect(lambda _c=False, p=p: self.elegida.emit(p))
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._acomodar(0)
+
+    def poner(self, programas, elegido, animar=False):
+        for p, t in self.tarjetas.items():
+            t.poner(programas.get(p), p == elegido, animar)
+        self.juntos.poner({p: programas.get(p) or {'estado': 'Cargando…'} for p in PRODUCTOS}, animar)
+
+    def _acomodar(self, ancho):
+        cuantas = len(self.tarjetas) + 1
+        ancha = (ancho - 12 * (cuantas - 1)) / cuantas >= TarjetaHoy.ANCHA
+        alto = TarjetaHoy.ALTO_ANCHA if ancha else TarjetaHoy.ALTO_ANGOSTA
+        for t in (self.juntos, *self.tarjetas.values()):
+            t.setFixedHeight(alto)
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        self._acomodar(evento.size().width())
 
 
 class VacioLista(QWidget):
@@ -4994,8 +5552,8 @@ class ListaRecientes(QFrame):
         self.ventas, self.cargando, self.mensaje = [], True, ''
         self.cuantas = 6
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 16, 12, 12)
-        lay.setSpacing(8)
+        lay.setContentsMargins(12, 16, 12, 8)
+        lay.setSpacing(4)
         cabeza = QHBoxLayout()
         cabeza.setContentsMargins(8, 0, 8, 0)
         cabeza.addWidget(etiqueta('ÚLTIMAS VENTAS', 'tarjetaTitulo', espaciado=True))
@@ -10210,10 +10768,14 @@ class VentanaPrincipal(QMainWindow):
     accion_terminada = Signal(str, bool)
     _nueva_lista = Signal(str, str)     # 2.11: la versión nueva se bajó (instalador, '') o falló ('', mensaje)
 
-    def __init__(self, config, api_url, captura=False, solo_lectura=False):
+    def __init__(self, config, api_url, captura=False, solo_lectura=False, con_api=False):
+        """con_api (2.17): la dirección vino de --api (los otros programas tampoco pueden ser los de verdad)."""
         super().__init__()
         self._nueva_lista.connect(self._al_bajar_nueva, Qt.ConnectionType.QueuedConnection)
         self.config, self.api_url, self.captura, self.solo_lectura = config, api_url, captura, solo_lectura
+        self._con_api = con_api
+        if self._base_de_prueba():   # (el servidor de prueba atiende los 4: el que se ve, con su ?programa=)
+            self.api_url = self._api_al_ver(config.producto)
         self.cliente = None
         self.resumen = None
         self.seleccion = None            # ('venta' | 'canje' | 'licencia', id)
@@ -10252,6 +10814,16 @@ class VentanaPrincipal(QMainWindow):
         self._capturas_pedidas = None    # 2.5: (id, cuáles) de las capturas que se pidieron para ese error
         self._licencia_pendiente = None  # (licencia, equipo) que «Abrir licencia» elige cuando lleguen los equipos
         self._bandeja = None             # el ícono en la bandeja de Windows (solo para las notificaciones)
+        self._al_clic_notificacion = self._abrir_errores   # 2.17: a dónde lleva la última notificación
+        # 2.17: «Tus 4 programas»: lo último de cada uno, {resumen, estado, explicacion, motivo}
+        self.programas = {}
+        self._identidad = None           # (clave, servidor de prueba) con que se pidieron: con otra, se empieza de cero
+        self._clientes_prog = {}         # dirección → ClienteApi de los otros programas (su conexión se reutiliza)
+        self._pausa_prog = {}            # programa → (hasta cuándo no se le pregunta, ¿ni con «Actualizar»?)
+        self._ronda_prog = 0             # cada vuelta por los otros tres: lo que llegue de una vieja no sigue la fila
+        self._ronda_auto = False         # ¿la actualización en curso salió sola? (con F5 se insiste más)
+        self._confeti = None             # la celebración que se está viendo
+        self._celebrar_al_volver = None  # el programa de una venta que llegó con la ventana minimizada
         self._ronda = 0                  # cada «Actualizar» lleva su número: lo que llegue de una ronda vieja no cuenta
         self._generacion = 0             # sube al cambiar la clave o la API: las respuestas de antes se descartan
         self._pausa_hasta = 0.0          # después de un 429 no se actualiza solo hasta que pase el Retry-After
@@ -10521,8 +11093,9 @@ class VentanaPrincipal(QMainWindow):
         return marco
 
     def _armar_resumen(self):
-        """Las seis tarjetas arriba; la gráfica y «Últimas ventas» a la par (las dos crecen con la ventana: caben más
-        ventas) y, abajo y a todo lo ancho, la tarjeta de versiones en tres columnas, siempre del alto de lo que tiene."""
+        """Arriba del todo, «Tus 4 programas» (2.17); las seis tarjetas del que se ve; la gráfica y «Últimas ventas» a la par
+        (las dos crecen con la ventana: caben más ventas) y, abajo y a todo lo ancho, la tarjeta de versiones en tres
+        columnas, siempre del alto de lo que tiene."""
         pagina = QScrollArea()
         pagina.setObjectName('paginaScroll')
         pagina.setWidgetResizable(True)
@@ -10534,6 +11107,9 @@ class VentanaPrincipal(QMainWindow):
         lay = QVBoxLayout(contenido)
         lay.setContentsMargins(0, 0, 2, 2)
         lay.setSpacing(16)
+        self.franja_programas = FranjaProgramas()
+        self.franja_programas.elegida.connect(self.cambiar_producto)
+        lay.addWidget(self.franja_programas)
         self.t_hoy = Tarjeta('Hoy', destacada=True)
         self.t_mes = Tarjeta('Este mes')
         self.t_total = Tarjeta('Total')
@@ -10546,10 +11122,13 @@ class VentanaPrincipal(QMainWindow):
         for t in (self.t_reemb, self.t_equipos):
             t.setParent(contenido)
             t.hide()
+        for t in (self.t_hoy, self.t_mes, self.t_total, self.t_lic):
+            t.anima = self._anima
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(16)
         self.grafica = GraficaVentas()
+        self.grafica.anima = self._anima
         self.lbl_grafica = etiqueta('', 'tarjetaDetalle', plano=False)
         self.lbl_grafica.setTextFormat(Qt.TextFormat.RichText)
         grid.addWidget(self._tarjeta(f'Ventas por día · últimos {DIAS_GRAFICA} días', self.grafica, self.lbl_grafica), 0, 0)
@@ -11206,6 +11785,12 @@ class VentanaPrincipal(QMainWindow):
         self._actualizando = False
         self._clave_mala = False
         self._pausa_hasta = 0.0
+        self._ronda_prog += 1
+        identidad = (clave, self._base_de_prueba())
+        if identidad != self._identidad:   # (con otra clave u otro servidor; al cambiar de programa, lo de los 4 se queda)
+            self._identidad = identidad
+            self.programas, self._clientes_prog, self._pausa_prog = {}, {}, {}
+        self._pintar_programas()
         self._poner_estado()
 
     def actualizar_todo(self, auto=False):
@@ -11218,6 +11803,7 @@ class VentanaPrincipal(QMainWindow):
         if self._actualizando:
             return
         self._actualizando = True
+        self._ronda_auto = auto
         self._ronda += 1
         ronda, cliente = self._ronda, self.cliente
         if self.servidor_nuevo is False and auto:   # (con «Actualizar» o F5 se vuelve a probar: quizá ya lo subieron)
@@ -11259,6 +11845,7 @@ class VentanaPrincipal(QMainWindow):
             self._actualizar_como_antes(ronda)
             return
         self._error_carga(error)
+        self._programa_fallo(self.config.producto, error)
         self._fin_actualizacion(False)
 
     def _actualizar_como_antes(self, ronda):
@@ -11285,6 +11872,7 @@ class VentanaPrincipal(QMainWindow):
         if ronda != self._ronda:
             return
         self._error_carga(error)
+        self._programa_fallo(self.config.producto, error)
         self._fin_actualizacion(False)
 
     def _lista_terminada(self, ronda, ok):
@@ -11302,8 +11890,191 @@ class VentanaPrincipal(QMainWindow):
             self.ultima = dt.datetime.now()
         self._poner_estado()
         self.datos_listos.emit()
+        self._vigilar_programas()
         if ok and not self._app_buscada and not self.captura:
             self._buscar_app_nueva()
+
+    # --- 2.17: los 4 programas («Tus 4 programas» y el aviso de una venta de cualquiera)
+    def _base_de_prueba(self):
+        """La dirección del servidor de prueba (sin ?programa=…) si es uno: vino de --api o es de esta misma PC. None con
+        los servidores de verdad."""
+        base = api_de_programa(self.api_url, 'cinecaptions')
+        local = es_local(urllib.parse.urlsplit(base).hostname)
+        return base if base not in APIS_PRODUCTOS and (self._con_api or local) else None
+
+    def _api_al_ver(self, producto):
+        """El admin.php de ese programa al pasar a verlo: con el servidor de prueba, el suyo ahí mismo; nunca el real."""
+        base = self._base_de_prueba()
+        return api_de_programa(base, producto) if base else self.config.api_de(producto)
+
+    def _se_vigilan(self):
+        """¿Se le puede preguntar a los otros programas? Con el servidor de prueba, solo si es el de esta PC
+        (servidor_prueba.py sabe de ?programa=); con --api a otro lado o en las capturas de los de verdad, nunca."""
+        base = self._base_de_prueba()
+        if base:
+            return es_local(urllib.parse.urlsplit(base).hostname)
+        return not self.captura and not self._con_api
+
+    def _anima(self):
+        """¿Hay movimiento? (los números que cuentan, las barras que crecen y el confeti)"""
+        return not self.captura and not menos_movimiento()
+
+    def _pintar_programas(self):
+        self.franja_programas.poner(self.programas, self.config.producto, self._anima())
+
+    def _vigilar_programas(self):
+        """Después del programa que se ve, un «resumen» (la petición más ligera: solo los totales) a cada uno de los otros,
+        de uno en uno por la misma cola: el siguiente sale cuando contesta el anterior, así lo que haga el dueño mientras
+        tanto se atiende entre uno y otro. No sale nada si la clave se rechazó o hay una pausa por intentos: con la misma
+        clave, cada uno contaría un intento malo más."""
+        self._ronda_prog += 1
+        ahora = time.monotonic()
+        otros = [p for p in PRODUCTOS if p != self.config.producto]
+        if not self._se_vigilan() or not self.cliente or self._clave_mala or ahora < self._pausa_hasta:
+            porque = 'Sin consultar' if not self._se_vigilan() else 'Sin datos'
+            for p in otros:
+                self.programas.setdefault(p, {'resumen': None, 'estado': porque})
+            self._pintar_programas()
+            return
+        en_pausa = {p for p, (hasta, siempre) in self._pausa_prog.items() if ahora < hasta and (siempre or self._ronda_auto)}
+        self._siguiente_programa(self._ronda_prog, [p for p in otros if p not in en_pausa])
+
+    def _siguiente_programa(self, ronda, faltan):
+        if not faltan or not self.cliente:
+            return
+        producto, resto = faltan[0], faltan[1:]
+        api = self._api_de_producto(producto)
+        cliente = self._clientes_prog.get(api)
+        if cliente is None:   # (solo lectura: por aquí nunca sale un cambio)
+            cliente = ClienteApi(api, self.cliente.clave, tiempo=ESPERA_PROGRAMA_S, solo_lectura=True)
+            self._clientes_prog[api] = cliente
+
+        def listo(r):
+            if ronda == self._ronda_prog:
+                self._pausa_prog.pop(producto, None)
+                self._programa_listo(producto, r)
+                self._siguiente_programa(ronda, resto)
+
+        def fallo(error):
+            if ronda == self._ronda_prog and not isinstance(error, Cancelada):
+                self._programa_fallo(producto, error)
+                self._siguiente_programa(ronda, resto)
+
+        self.trabajos.iniciar(cliente.resumen, listo, fallo, clave='programas')
+
+    def _programa_listo(self, producto, resumen):
+        self.programas[producto] = {'resumen': resumen, 'estado': '', 'explicacion': '', 'motivo': ''}
+        self._pintar_programas()
+        self._revisar_ventas(producto, resumen)
+
+    def _programa_fallo(self, producto, error):
+        """No se pudo saber cómo va: lo dice su tarjeta y nada más (ni un cuadro, ni la banda, ni la clave marcada como
+        mala: eso es solo del que se ve). Si no aceptó la clave o no está listo, se le deja descansar."""
+        elegido = producto == self.config.producto
+        estado, explicacion = estado_de_programa(error, elegido)
+        motivo = mensaje_de(error)
+        codigo = error.codigo if isinstance(error, ApiError) else None
+        if not elegido:
+            if codigo == 401:
+                motivo = f'El servidor de {PRODUCTOS[producto][0]} no acepta esta clave: falta su admin_clave.php.'
+            if codigo in (401, 429):
+                self._pausa_prog[producto] = (time.monotonic() + (error.reintentar or PAUSA_CLAVE_S), True)
+            elif estado == 'Sin configurar':
+                self._pausa_prog[producto] = (time.monotonic() + PAUSA_SIN_CONFIGURAR_S, False)
+        self.programas[producto] = {'resumen': None, 'estado': estado, 'explicacion': explicacion, 'motivo': motivo}
+        self._pintar_programas()
+
+    def _revisar_ventas(self, producto, resumen):
+        """¿Entró una venta en ese programa desde lo último que se avisó? Lo avisado queda en config.json, una cuenta por
+        cada dirección de la API (como errores_avisados): así también avisa de lo que entró con la app cerrada y nunca dos
+        veces de lo mismo. La primera vez solo se guarda. Lo que cambia el dueño desde aquí se descuenta antes
+        (_descontar_propio). En las capturas nunca se avisa ni se guarda nada."""
+        if self.captura or not resumen.get('completo', True):
+            return
+        api, ahora = self._api_de_producto(producto), cuenta_de_ventas(resumen)
+        antes = self._ventas_avisadas().get(api)
+        if antes != ahora:
+            self._guardar_avisadas(api, ahora)
+        if not isinstance(antes, dict):
+            return
+        n, centavos = ventas_nuevas(antes, ahora, resumen['monedas'])
+        if n:
+            self._avisar_venta(producto, n, centavos, resumen['monedas'][0] if resumen['monedas'] else 'USD')
+
+    def _ventas_avisadas(self):
+        guardado = self.config.datos.get('ventas_avisadas')
+        return dict(guardado) if isinstance(guardado, dict) else {}
+
+    def _guardar_avisadas(self, api, cuenta):
+        self.config.datos['ventas_avisadas'] = {**self._ventas_avisadas(), api: cuenta}
+        self._guardar_config()
+
+    def _descontar_propio(self, api, **cambios):
+        """Un cambio hecho desde esta app (eliminar o restaurar una venta, crear una licencia regalada) mueve los totales
+        del servidor: se mueve igual lo ya avisado y el siguiente resumen no lo cuenta como una venta. Y si justo en ese
+        momento entró una de verdad, esa sí se avisa."""
+        antes = self._ventas_avisadas().get(api)
+        if not self.captura and isinstance(antes, dict):
+            self._guardar_avisadas(api, {**antes, **{c: max(0, entero(antes.get(c)) + n) for c, n in cambios.items()}})
+
+    def _avisar_venta(self, producto, n, centavos, moneda):
+        """El aviso de una venta, del programa que sea: la notificación del sistema (al hacerle clic se abren sus Ventas),
+        el parpadeo en la barra de tareas, el mensajito de abajo y el confeti. centavos None: no se sabe cuánto; 0: una
+        licencia que no se cobró (el cupón del 100 % o una regalada desde otra computadora): se avisa sin confeti."""
+        nombre = PRODUCTOS[producto][0]
+        gratis = centavos == 0
+        if gratis:
+            texto = f'Licencia gratis de {nombre}' if n == 1 else f'{n:,} licencias gratis de {nombre}'
+        else:
+            texto = (f'Venta de {nombre}' if n == 1 else f'{n:,} ventas de {nombre}') + \
+                    (f': {monto_breve(centavos, moneda)}' if centavos is not None else '')
+        self._avisar(texto)
+        QApplication.alert(self)
+        self._mostrar_notificacion('Licencia nueva' if gratis else '¡Nueva venta!' if n == 1 else '¡Ventas nuevas!',
+                                   f"{texto}. Haz clic para {'verla' if n == 1 else 'verlas'}.",
+                                   lambda: self._abrir_ventas_de(producto))
+        REGISTRO.anotar('VENTA', texto)
+        if not gratis:
+            self._celebrar(producto)
+
+    def _celebrar(self, producto):
+        """Confeti con los colores del programa. Con la ventana minimizada, espera a que vuelva."""
+        if not self._anima():
+            return
+        if self.isMinimized() or not self.isVisible():
+            self._celebrar_al_volver = producto
+            return
+        self._celebrar_al_volver = None
+        if self._confeti is not None:   # (otra venta mientras cae el de antes)
+            self._confeti.lanzar(colores_confeti(producto))
+        else:
+            self._confeti = Confeti(self, colores_confeti(producto), self._fin_confeti)
+
+    def _fin_confeti(self):
+        self._confeti = None
+
+    def changeEvent(self, evento):
+        super().changeEvent(evento)
+        if evento.type() == QEvent.Type.WindowStateChange and getattr(self, '_celebrar_al_volver', None) \
+                and not self.isMinimized():
+            QTimer.singleShot(350, lambda: self._celebrar_al_volver and self._celebrar(self._celebrar_al_volver))
+
+    def _al_frente(self):
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _abrir_ventas_de(self, producto):
+        """Al hacer clic en la notificación de una venta: la ventana al frente, en Ventas de ese programa."""
+        self._al_frente()
+        if QApplication.activeModalWidget() is not None:   # (no se cambia de programa por debajo de un cuadro abierto)
+            self._avisar(f'Cierra este cuadro para ver las ventas de {PRODUCTOS[producto][0]}.', 'info')
+            return
+        if producto != self.config.producto:
+            self.cambiar_producto(producto)
+        self.ir_a('ventas')
 
     # --- 2.11: actualizaciones de esta app (ver app_version / app_descargar en ClienteApi)
     def _buscar_app_nueva(self):
@@ -11317,9 +12088,11 @@ class VentanaPrincipal(QMainWindow):
     def _cliente_app(self):
         """2.12: las versiones nuevas de esta app viven solo en el servidor de CineCaptions (pagos/ventas_app/): viendo otro
         producto se preguntan allí, con la misma clave. Con --api (un servidor de prueba) se le pregunta a ese."""
-        if self.cliente is None or self.api_url not in APIS_PRODUCTOS or self.api_url == API_POR_DEFECTO:
+        base = self._base_de_prueba()
+        api = base or (API_POR_DEFECTO if self.api_url in APIS_PRODUCTOS else self.api_url)
+        if self.cliente is None or self.api_url == api:
             return self.cliente
-        return ClienteApi(API_POR_DEFECTO, self.cliente.clave, solo_lectura=self.solo_lectura)
+        return ClienteApi(api, self.cliente.clave, solo_lectura=self.solo_lectura)
 
     def _app_version_lista(self, app):
         self.app_nueva = hay_version_nueva(app)
@@ -11458,6 +12231,9 @@ class VentanaPrincipal(QMainWindow):
         for tabla in (self.tabla_v, self.tabla_c, self.tabla_ver, self.tabla_av, self.tabla_err, self.tabla_cli):
             tabla.mensaje_vacio = texto
             tabla.viewport().update()
+        for p in PRODUCTOS:
+            self.programas.setdefault(p, {'resumen': None, 'estado': 'Sin datos'})
+        self._pintar_programas()
         if not self.grafica.dias:
             self.grafica.vaciar(texto)
         if self.recientes.cargando:
@@ -11996,27 +12772,25 @@ class VentanaPrincipal(QMainWindow):
         QApplication.alert(self)
         self._mostrar_notificacion('Error de un cliente', f"{texto}. Haz clic para {'verlo' if n == 1 else 'verlos'}.")
 
-    def _mostrar_notificacion(self, titulo, texto):
+    def _mostrar_notificacion(self, titulo, texto, al_clic=None):
         """La notificación de Windows, con el ícono de la app en la bandeja. Si el sistema no tiene bandeja (o en las
-        capturas), nada: queda el aviso de adentro. Devuelve True si salió."""
+        capturas), nada: queda el aviso de adentro. Devuelve True si salió. 2.17: al_clic: lo que abre un clic en ella (sin
+        decirlo, la página Errores); el sistema no dice a cuál se le dio clic: vale la última."""
+        self._al_clic_notificacion = al_clic or self._abrir_errores
         if self.captura or not QSystemTrayIcon.isSystemTrayAvailable():
             return False
         if self._bandeja is None:
             self._bandeja = QSystemTrayIcon(icono_app(), self)
             self._bandeja.setToolTip(APP)
-            self._bandeja.messageClicked.connect(self._abrir_errores)
-            self._bandeja.activated.connect(lambda _motivo: self._abrir_errores())
+            self._bandeja.messageClicked.connect(lambda: self._al_clic_notificacion())
+            self._bandeja.activated.connect(lambda _motivo: self._al_clic_notificacion())
         self._bandeja.show()
         self._bandeja.showMessage(titulo, texto, icono_app(), 10000)
         return True
 
     def _abrir_errores(self):
-        """Al hacer clic en la notificación: la ventana al frente, en la página Errores."""
-        if self.isMinimized():
-            self.showNormal()
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        """Al hacer clic en la notificación de un error: la ventana al frente, en la página Errores."""
+        self._al_frente()
         self.ir_a('errores')
 
     def _marcar_errores(self, ids, visto=True, todos=False):
@@ -12285,8 +13059,9 @@ class VentanaPrincipal(QMainWindow):
                                           'pagado': ped['pagado']})
 
     # --- Resumen y estado
-    def _poner_resumen(self, r, propio=False):
-        """propio: el resumen que devolvió un cambio hecho desde aquí (restaurar una venta pagada no es «¡Nueva venta!»)."""
+    def _poner_resumen(self, r):
+        """Los números del programa que se ve. (2.17: también los de su tarjeta de «Tus 4 programas» y, si entró una venta, el
+        aviso: ver _programa_listo; lo que el dueño cambia desde aquí se descuenta antes, en _descontar_propio.)"""
         desfase = Reloj.desfase
         Reloj.ajustar(r['hora_servidor'])
         if Reloj.desfase != desfase:   # ya se sabe la zona del servidor: las fechas de las tablas pasan a la hora local
@@ -12294,16 +13069,17 @@ class VentanaPrincipal(QMainWindow):
                 tabla.viewport().update()
             if self.fechas_v.valor:
                 self._filtrar_fechas()
-        anterior, self.resumen = self.resumen, r
+        self.resumen = r
         v, l, monedas, versiones = r['ventas'], r['licencias'], r['monedas'], r.get('versiones')
         moneda = monedas[0] if len(monedas) == 1 else 'USD'
         nota = f"Suma de varias monedas: {', '.join(monedas)}" if len(monedas) > 1 else ''
         # (un cero sale más tenue: lo que sí tiene números resalta, también con pocas ventas)
-        self.t_hoy.poner(dinero_html(v['ingresos_hoy'], moneda), plural(v['ventas_hoy'], 'venta', 'ventas'), ayuda=nota,
-                         apagada=not v['ingresos_hoy'])
-        self.t_mes.poner(dinero_html(v['ingresos_mes'], moneda), plural(v['ventas_mes'], 'venta', 'ventas'), ayuda=nota,
-                         apagada=not v['ingresos_mes'])
-        self.t_total.poner(dinero_html(v['ingresos'], moneda), plural(v['pagadas'], 'venta pagada', 'ventas pagadas'),
+        monto = {'formato': lambda n: dinero_html(n, moneda), 'paso': 100}   # (2.17: cuentan hasta su valor)
+        self.t_hoy.poner(v['ingresos_hoy'], plural(v['ventas_hoy'], 'venta', 'ventas'), ayuda=nota,
+                         apagada=not v['ingresos_hoy'], **monto)
+        self.t_mes.poner(v['ingresos_mes'], plural(v['ventas_mes'], 'venta', 'ventas'), ayuda=nota,
+                         apagada=not v['ingresos_mes'], **monto)
+        self.t_total.poner(v['ingresos'], plural(v['pagadas'], 'venta pagada', 'ventas pagadas'), **monto,
                            ayuda=(nota + '\n' if nota else '') + plural(v['pendientes'], 'pago sin completar', 'pagos sin completar'),
                            apagada=not v['ingresos'])
         self.t_reemb.poner(dinero_html(v['monto_reembolsado'], moneda), plural(v['reembolsadas'], 'reembolso', 'reembolsos'),
@@ -12314,9 +13090,10 @@ class VentanaPrincipal(QMainWindow):
         if v['reembolsadas']:
             reembolsado = f"Reembolsado: {dinero(v['monto_reembolsado'], moneda)}"
             self.t_total.setToolTip('\n'.join(x for x in (self.t_total.toolTip(), reembolsado) if x))
-        self.t_lic.poner(numero_html(l['activas'], 'activas' if l['activas'] != 1 else 'activa'),
+        self.t_lic.poner(l['activas'],
                          plural(l['bloqueadas'], 'bloqueada', 'bloqueadas') if l['bloqueadas'] else 'ninguna bloqueada',
-                         PELIGRO if l['bloqueadas'] else None, apagada=not l['activas'])
+                         PELIGRO if l['bloqueadas'] else None, apagada=not l['activas'],
+                         formato=lambda n: numero_html(n, 'activas' if l['activas'] != 1 else 'activa'))
         if versiones is not None:
             self.t_equipos.poner_titulo('Equipos activos')
             self.t_equipos.poner(numero_html(versiones['activos_30d'], 'en 30 días'),
@@ -12338,11 +13115,8 @@ class VentanaPrincipal(QMainWindow):
         eliminadas = v.get('eliminadas') if self.servidor_nuevo is not False else None
         self._poner_filtro_eliminadas(eliminadas)
         self.panel.set_eliminar(eliminadas is not None)
-        if anterior and not propio and v['pagadas'] > anterior['ventas']['pagadas']:
-            nuevas = v['pagadas'] - anterior['ventas']['pagadas']
-            self._avisar('¡Nueva venta!' if nuevas == 1 else f'¡{nuevas} ventas nuevas!')
-            QApplication.alert(self)
         self._poner_estado()
+        self._programa_listo(self.config.producto, r)
 
     def _contar_canjes(self, n):
         """2.14: cuántos canjes de Gumroad hay, en su pestaña de Ventas («Gumroad  3»; sin canjes, solo el nombre)."""
@@ -13067,8 +13841,14 @@ class VentanaPrincipal(QMainWindow):
         self._acciones += 1
         self.panel.set_ocupado(True)
         self.statusBar().showMessage('Eliminando la venta…' if eliminar else 'Restaurando la venta…')
+        api, suma, estado = self.api_url, -1 if eliminar else 1, fila.get('estado')
+        # (2.17: lo que este cambio va a mover en los totales, para que no parezca una venta)
+        propio = {'eliminadas': -suma, **({'pagadas': suma} if estado == 'pagado' else
+                                          {'reembolsadas': suma} if estado == 'reembolsado' else {}),
+                  'cobrado': suma * entero(fila.get('monto')) if estado in ('pagado', 'reembolsado') else 0}
         self.trabajos.iniciar(lambda: cliente.eliminar_venta(pid, eliminar, bloquear),
-                              lambda r: self._eliminar_listo(pid, eliminar, r, generacion),
+                              lambda r: (self._descontar_propio(api, **propio),
+                                         self._eliminar_listo(pid, eliminar, r, generacion)),
                               lambda e: self._eliminar_fallo(pid, eliminar, e, generacion))
 
     def _eliminar_listo(self, pid, eliminar, r, generacion):
@@ -13086,7 +13866,7 @@ class VentanaPrincipal(QMainWindow):
         self._avisar(texto)
         self.statusBar().showMessage(texto, 10000)
         if r['resumen'] is not None:
-            self._poner_resumen(r['resumen'], propio=True)   # (las tarjetas y el contador de «Eliminadas»)
+            self._poner_resumen(r['resumen'])   # (las tarjetas y el contador de «Eliminadas»)
         else:
             self._cargar_resumen()
         if self.seleccion == ('venta', pid):
@@ -13240,7 +14020,8 @@ class VentanaPrincipal(QMainWindow):
 
     def cambiar_producto(self, producto):
         """2.12: ver las ventas de otro producto (CineCaptions, Tráiler automático, Cinema Reservas o CineSlide): su admin.php, la misma clave."""
-        if producto == self.config.producto and self.api_url == self.config.api:
+        destino = self._api_al_ver(producto)   # (2.17: con --api, el de ese programa en el servidor de prueba)
+        if producto == self.config.producto and self.api_url == destino:
             return
         if not self.captura:
             try:
@@ -13250,9 +14031,10 @@ class VentanaPrincipal(QMainWindow):
                 return
         else:
             self.config.datos['producto'] = producto
-        self.api_url = self.config.api
+        self.api_url = destino
         self._poner_titulo()
         self._vaciar_datos()
+        self._pintar_programas()   # (la marca pasa a este)
         if self.cliente:
             self.usar_clave(self.cliente.clave)
             self.actualizar_todo()
@@ -13529,8 +14311,9 @@ class VentanaPrincipal(QMainWindow):
     # ---- «Crear licencia» (licencia_crear de admin.php): una licencia regalada, como una venta pagada de $0 sin cupón
 
     def _api_de_producto(self, producto):
-        """El admin.php de ese producto: el del que se está viendo (también con --api, el servidor de prueba) o el suyo."""
-        return self.api_url if producto == self.config.producto else PRODUCTOS[producto][1]
+        """El admin.php de ese producto: el del que se está viendo o el suyo (2.17: con --api, el del servidor de prueba
+        también para los otros: antes «Crear licencia» de otro programa le hablaba al servidor de verdad)."""
+        return self.api_url if producto == self.config.producto else self._api_al_ver(producto)
 
     def crear_licencia(self):
         """«Crear licencia» (2.15): el diálogo pide solo el programa; al «Generar» la crea en el servidor de ese programa
@@ -13562,8 +14345,8 @@ class VentanaPrincipal(QMainWindow):
         if producto in self._sin_crear_licencia:
             al_terminar(None, falta_servidor_licencias(producto))
             return
-        cliente = self.cliente if actual else ClienteApi(self._api_de_producto(producto), self.cliente.clave,
-                                                         solo_lectura=self.solo_lectura)
+        api = self._api_de_producto(producto)
+        cliente = self.cliente if actual else ClienteApi(api, self.cliente.clave, solo_lectura=self.solo_lectura)
         generacion = self._generacion
         self._creando_licencia = True
         self.btn_crear_licencia.setEnabled(False)
@@ -13578,6 +14361,7 @@ class VentanaPrincipal(QMainWindow):
 
         def listo(r):
             terminar()
+            self._descontar_propio(api, pagadas=1)   # (una licencia regalada queda como venta de $0: no es una venta)
             lic = r.get('licencia') or {}
             clave = lic.get('clave') or ''
             d = getattr(self, '_dialogo_lic', None)
@@ -13711,6 +14495,8 @@ class VentanaPrincipal(QMainWindow):
         if getattr(self, '_tipo_lado', None) == 'errores' and self.pagina == 'errores':
             QTimer.singleShot(0, self._aplicar_errores)   # (con el divisor ya en su tamaño nuevo)
         self.aviso.acomodar()
+        if self._confeti is not None:
+            self._confeti.setGeometry(self.rect())
 
     def closeEvent(self, evento):
         if self._acciones and not self.captura and not self._confirmar(
@@ -14601,7 +15387,7 @@ def main(argv=None):
         REGISTRO.anotar('INICIO', f'{datos_del_equipo()} · programa {config.producto} · '
                                   f'{urllib.parse.urlsplit(api or config.api).hostname} · carpeta {carpeta_programa()}')
     # --captura es SOLO LECTURA: el cliente de la API ni siquiera deja salir una acción que cambie algo o mande correos
-    ventana = VentanaPrincipal(config, api or config.api, captura=captura, solo_lectura=captura)
+    ventana = VentanaPrincipal(config, api or config.api, captura=captura, solo_lectura=captura, con_api=bool(api))
     clave = config.leer_clave()
     if captura:
         if not clave:

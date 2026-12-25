@@ -35,6 +35,13 @@ Pruebas de «CineCaptions Ventas» contra servidor_prueba.py (nunca contra el se
 14. Los cupones de descuento (2.8): cupones, cupon_crear (y sus errores), cupon_editar, cupon_borrar, el historial, el
    modo captura y el admin.php de antes; en la ventana, la página Cupones (filtros, buscador, pie), el diálogo (mayúsculas,
    en cuánto queda, el aviso del 100 % sin tope), crear, editar, pausar (una sola vez), borrar y el cupón en Ventas.
+15. Los 4 programas (2.17): «Tus 4 programas» en el Resumen (los números, la suma, monedas distintas, que nada salga cortado
+   a 1100, 1440 y 1920 px, el teclado y el clic que cambia de programa), uno caído y otro sin configurar (sin cuadros ni
+   clave mala, y sin insistir), el aviso de una venta de cualquiera (una sola vez, con la app cerrada, si el número baja, lo
+   que se cambia desde la propia app, a dónde lleva el clic), el confeti (no tapa clics, se destruye, nunca en las capturas
+   ni con «menos movimiento»), los números que cuentan y las barras que crecen, y que con --api jamás se llame a un servidor
+   de verdad.
+En TODAS las pruebas, además, ninguna conexión sale de esta PC: la guardia de abajo la corta y la última revisión lo cuenta.
 
 Uso:  python prueba_acciones.py      (sale con código 0 si todo pasó)
 """
@@ -65,6 +72,22 @@ import shiboken6  # noqa: E402
 from PySide6.QtCore import QRect  # noqa: E402
 
 FALLAS = []
+
+# La guardia (2.17): si algo intenta conectarse fuera de esta PC, no sale y queda anotado (la prueba falla al final). Antes,
+# prueba_isla cambiaba a Tráiler automático y le mandaba la clave de prueba a su servidor de verdad.
+SALIDAS = []
+_getaddrinfo_real = socket.getaddrinfo
+
+
+def _getaddrinfo_local(host, *a, **k):
+    nombre = host.decode() if isinstance(host, bytes) else str(host or '')
+    if nombre and not v.es_local(nombre):
+        SALIDAS.append(nombre)
+        raise socket.gaierror(11001, 'bloqueado por las pruebas')
+    return _getaddrinfo_real(host, *a, **k)
+
+
+socket.getaddrinfo = _getaddrinfo_local
 # Lo único que puede pedir --captura (todo lo demás cambia algo o manda correos)
 SOLO_LEEN = {'resumen', 'panel', 'ventas', 'canjes', 'detalle', 'version_actual', 'versiones', 'candidatos_aviso', 'avisos',
              'historial', 'estadisticas', 'estado_recurrente', 'errores', 'error_detalle', 'error_captura', 'equipo_ficha',
@@ -1019,6 +1042,9 @@ def prueba_casos_ventana():
     nuevo, url_nuevo = servidor(sin_configurar=True)
     w = ventana(url_viejo, cargar=False)
     w.actualizar_todo()
+    # (2.17: de verdad «a media carga»: la petición ya va en camino al anterior. Antes, según lo que tardara en arrancar el
+    # hilo, la reemplazaba la siguiente sin haber salido y la prueba se quedaba esperando)
+    esperar(lambda: viejo.claves_recibidas, 'la petición al servidor anterior')
     w.api_url = url_nuevo
     w._vaciar_datos()
     w.usar_clave(servidor_prueba.CLAVE)
@@ -2962,8 +2988,8 @@ def prueba_isla():
     revisar(marcados == ['CineCaptions'], 'el producto marcado al estrenar es CineCaptions')
     api_antes = w.api_url
     w.cambiar_producto('trailer')
-    revisar(w.api_url == v.PRODUCTOS['trailer'][1] and 'Tráiler automático' in w.windowTitle()
-            and w.config.producto == 'trailer', 'Producto › Tráiler automático: su admin.php y el título')
+    revisar(w.api_url == f'{url}?programa=trailer' and 'Tráiler automático' in w.windowTitle()
+            and w.config.producto == 'trailer', 'Producto › Tráiler automático: su admin.php (el del servidor de prueba) y el título')
     # 2.16: el título de la página dice qué programa se ve, y los avisos de «vacío» nombran ese programa
     revisar('<' not in w.lbl_titulo.text() and w.btn_producto.isVisible() and 'Tráiler automático' in w.btn_producto.text()
             and w.btn_producto.property('otro') is True and 'Tráiler automático' in v.nombre_producto_actual(),
@@ -2981,6 +3007,13 @@ def prueba_isla():
         m.close()
     v.QApplication.sendPostedEvents(None, v.QEvent.Type.DeferredDelete)
     revisar(m is not None and not shiboken6.isValid(m), 'al cerrarse, el menú se borra (no queda colgado de la ventana)')
+    de_verdad = v.VentanaPrincipal(v.Configuracion(), v.API_POR_DEFECTO, captura=True)   # (sin clave: no pide nada)
+    de_verdad.cambiar_producto('trailer')
+    revisar(de_verdad.api_url == v.PRODUCTOS['trailer'][1] and 'Tráiler automático' in de_verdad.windowTitle()
+            and de_verdad.config.producto == 'trailer' and de_verdad.cliente is None,
+            'Producto › Tráiler automático, sin el servidor de prueba: su admin.php de verdad y el título')
+    de_verdad.deleteLater()
+    w._poner_titulo()   # (PRODUCTO_ACTUAL es uno solo para las dos ventanas)
     v.QApplication.sendEvent(isla.btn_config, QEnterEvent(v.QPointF(5, 5), v.QPointF(5, 5), v.QPointF(5, 5)))
     esperar_isla(w)
     revisar(isla.btn_config.hover.x == 1.0 and not isla.btn_config.isCheckable(),
@@ -4088,6 +4121,591 @@ def prueba_conexion_y_registro():
     srv.shutdown()
 
 
+# ------------------------------------------------------------------ 15. Los 4 programas (2.17)
+OTROS = ['trailer', 'reservas', 'cineslide']
+
+
+def prueba_programas_funciones():
+    print('Los 4 programas (2.17): funciones sueltas')
+    revisar([v.monto_breve(*x) for x in ((2900, 'USD'), (22900, 'GTQ'), (35000, 'MXN'), (100, None), (500, 'XYZ'))]
+            == ['$29.00', 'Q229.00', '$350.00 MXN', '$1.00', '5.00 XYZ'], 'monto corto: el código solo si el símbolo no alcanza')
+
+    def cuenta(pagadas, reemb=0, elim=0, hoy=0, cobrado=0):
+        return {'pagadas': pagadas, 'reembolsadas': reemb, 'eliminadas': elim, 'hoy': hoy, 'cobrado': cobrado}
+
+    base = cuenta(10, 1, 1, 2, 29000)
+    casos = [('nada', base, (0, None)),
+             ('una venta', cuenta(11, 1, 1, 3, 31900), (1, 2900)),
+             ('tres ventas', cuenta(13, 1, 1, 5, 37700), (3, 8700)),
+             ('una gratis', cuenta(11, 1, 1, 3, 29000), (1, 0)),
+             ('un reembolso', cuenta(9, 2, 1, 2, 29000), (0, None)),
+             ('un reembolso y una venta a la vez', cuenta(10, 2, 1, 3, 31900), (1, 2900)),
+             ('eliminada desde otra computadora', cuenta(9, 1, 2, 2, 26100), (0, None)),
+             ('eliminada en otra computadora y una venta a la vez', cuenta(10, 1, 2, 3, 29000), (1, None)),
+             ('restaurada desde otra computadora', cuenta(11, 1, 0, 2, 31900), (0, None)),
+             ('un pago eliminado que el cliente terminó pagando', cuenta(11, 1, 0, 3, 31900), (1, None)),
+             ('otro día, sin ventas', cuenta(10, 1, 1, 0, 29000), (0, None)),
+             ('otro día, con dos ventas de ayer', cuenta(12, 1, 1, 0, 34800), (2, 5800)),
+             ('la base volvió atrás', cuenta(3, 0, 0, 0, 8700), (0, None))]
+    mal = [(nombre, v.ventas_nuevas(base, ahora, ['USD'])) for nombre, ahora, bien in casos
+           if v.ventas_nuevas(base, ahora, ['USD']) != bien]
+    revisar(not mal, f'ventas_nuevas: {len(casos)} casos (ventas, reembolsos, eliminadas, restauradas, otro día) {mal}')
+    revisar(v.ventas_nuevas(base, cuenta(11, 1, 1, 3, 31900), ['GTQ', 'USD']) == (1, None),
+            'con varias monedas avisa la venta, sin inventar el monto')
+    estados = [v.estado_de_programa(e, elegido)[0] for e, elegido in (
+        (v.ApiError('x', 0), False), (v.ApiError('no está configurada', 503), False), (v.ApiError('mantenimiento', 503), False),
+        (v.ApiError('x', 401), False), (v.ApiError('x', 401), True), (v.ApiError('x', 429), False), (v.ApiError('x', 404), False),
+        (v.ApiError('Acción desconocida.', 400), False), (v.ApiError('x', 500), False), (ValueError('raro'), False))]
+    revisar(estados == ['Sin conexión', 'Sin configurar', 'No responde', 'Sin configurar', 'Clave rechazada', 'En pausa',
+                        'Sin configurar', 'Sin configurar', 'No responde', 'No responde'], f'cada falla, en corto {estados}')
+    base_url = 'http://127.0.0.1:8799/pagos/admin.php'
+    revisar(v.api_de_programa(base_url, 'trailer') == base_url + '?programa=trailer'
+            and v.api_de_programa(base_url + '?programa=trailer', 'cineslide') == base_url + '?programa=cineslide'
+            and v.api_de_programa(base_url + '?programa=trailer', 'cinecaptions') == base_url
+            and v.api_de_programa('http://127.0.0.1/?x=1', 'reservas') == 'http://127.0.0.1/?x=1&programa=reservas',
+            'con el servidor de prueba, cada programa es la misma dirección con su ?programa=')
+
+    def r(hoy, mes, monedas=('USD',), n=1):
+        return {'resumen': {'ventas': {'ingresos_hoy': hoy, 'ingresos_mes': mes, 'ventas_hoy': n if hoy else 0, 'ventas_mes': n},
+                            'monedas': list(monedas)}}
+
+    s = v.sumar_programas({'cinecaptions': r(2900, 5800), 'trailer': r(4900, 4900), 'reservas': r(0, 0, ()), 'cineslide': r(1900, 1900)})
+    revisar(s == {'hoy': [('USD', 9700)], 'mes': [('USD', 12600)], 'ventas_hoy': 3, 'ventas_mes': 4, 'fuera': []},
+            'los 4 juntos: la suma de hoy y del mes (uno sin ventas todavía no estorba)')
+    s = v.sumar_programas({'cinecaptions': r(2900, 5800), 'trailer': r(39000, 39000, ('GTQ',)),
+                           'reservas': r(100, 100, ('GTQ', 'USD')), 'cineslide': {'resumen': None, 'estado': 'Sin conexión'}})
+    revisar(s['hoy'] == [('USD', 2900), ('GTQ', 39000)] and s['ventas_hoy'] == 2
+            and s['fuera'] == [('reservas', 'Varias monedas'), ('cineslide', 'Sin conexión')],
+            'monedas distintas: por separado, nunca sumadas; el que ya las trae mezcladas y el caído quedan fuera y se dice')
+    revisar(isinstance(v.menos_movimiento(), bool) and v.menos_movimiento() == v.menos_movimiento(),
+            f'menos_movimiento() le pregunta al sistema sin romperse ({v.menos_movimiento()})')
+
+
+def textos_cortados(w):
+    """Los textos de «Tus 4 programas» que no caben en su lugar (o que se pisan en la misma línea)."""
+    mal = []
+    for t in (w.franja_programas.juntos, *w.franja_programas.tarjetas.values()):
+        cajas = []
+        for texto, f, _c, caja, lado in t.lineas():
+            ancho = v.QFontMetrics(f).horizontalAdvance(texto)
+            x = caja.right() - ancho if lado == v.Qt.AlignmentFlag.AlignRight else caja.left()
+            caja = v.QRectF(x, caja.top(), ancho, caja.height())
+            if '…' in texto.replace('Cargando…', '') or caja.right() > t.width() - 14 or caja.bottom() > t.height() - 8 \
+                    or any(caja.intersects(otra) for otra in cajas):
+                mal.append((t.titulo, texto, t.width()))
+            cajas.append(caja)
+    return mal
+
+
+def ventana_programas(config, url, notas):
+    """La app como la abre el dueño (no en captura), sin la actualización automática y anotando las notificaciones en notas:
+    (título, texto, lo que abre un clic)."""
+    aplicacion()
+    w = v.VentanaPrincipal(config, url)
+    w._auto.stop()
+    w.mensajes, w.preguntas = [], []
+    w._mensaje = lambda titulo, texto, tipo='error': w.mensajes.append((titulo, texto))
+    w._confirmar = lambda pregunta, *a, **k: w.preguntas.append(pregunta) or True
+    w._preguntar_eliminar = lambda pregunta, *a, **k: (w.preguntas.append(pregunta) or True, False)
+    w._mostrar_notificacion = lambda titulo, texto, al_clic=None: notas.append((titulo, texto, al_clic)) or True
+    w.setAttribute(v.Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+    w.resize(1440, 900)
+    w.show()
+    w.usar_clave(servidor_prueba.CLAVE)
+    actualizar(w)
+    return w
+
+
+def actualizar(w, auto=False):
+    w.actualizar_todo(auto)
+    esperar(lambda: w.intento_listo and quieto(w), 'actualizar los 4 programas')
+
+
+def cerrar_ya(w):
+    w.close()
+    w.deleteLater()
+    v.QApplication.sendPostedEvents(None, v.QEvent.Type.DeferredDelete)
+
+
+def prueba_programas():
+    print('Los 4 programas (2.17): «Tus 4 programas» y el aviso de una venta de cualquiera')
+    from PySide6.QtTest import QTest
+    aplicacion()
+    config_antes = os.environ['CC_VENTAS_CONFIG']
+    menos_real, notas = v.menos_movimiento, []
+    v.menos_movimiento = lambda: False   # (el Windows donde corra la prueba puede tener las animaciones apagadas)
+    try:
+        # --- La franja: los números de los 4, en una petición ligera a cada uno y de una en una
+        srv, url = servidor(demora=0.03)
+        w = ventana(url, mostrar=True)
+        fr = w.franja_programas
+        dice = {p: (t.monto(), t.ventas[0], t.mes[0]) for p, t in fr.tarjetas.items()}
+        meses = {p: srv.datos_de(p).resumen()['ventas']['ingresos_mes'] for p in v.PRODUCTOS}   # (cambia con el día del mes)
+        revisar(dice == {'cinecaptions': ('$58.00', '2 ventas hoy', v.monto_breve(meses['cinecaptions'])),
+                         'trailer': ('$98.00', '2 ventas hoy', v.monto_breve(meses['trailer'])),
+                         'reservas': ('$0.00', 'Sin ventas hoy', v.monto_breve(meses['reservas'])),
+                         'cineslide': ('$38.00', '2 ventas hoy', v.monto_breve(meses['cineslide']))},
+                f'cada programa con lo de hoy y lo del mes ({dice})')
+        revisar(fr.juntos.monto() == '$194.00' and fr.juntos.ventas[0] == '6 ventas hoy' and fr.juntos.titulo == 'Tus 4 programas'
+                and not fr.juntos.faltan and fr.juntos.mes == (v.monto_breve(sum(meses.values())),), f'y los 4 juntos: {fr.juntos.monto()} hoy, {fr.juntos.mes[0]} este mes')
+        revisar(srv.acciones_recibidas[0] == 'panel' and 'resumen' not in srv.acciones_recibidas
+                and srv.acciones_programas == {p: ['resumen'] for p in OTROS} and srv.max_en_curso == 1,
+                f'al que se ve, el panel; a los otros tres, un «resumen» a cada uno y nunca dos a la vez ({srv.max_en_curso})')
+        cont = w.paginas.widget(w._indices['resumen']).widget()
+        revisar(fr.mapTo(cont, v.QPoint(0, 0)).y() == 0 and w.t_hoy.mapTo(cont, v.QPoint(0, 0)).y() > fr.height(),
+                'está arriba del todo en el Resumen')
+        revisar([p for p, t in fr.tarjetas.items() if t.marcada] == ['cinecaptions'] and 'estás viendo' in fr.tarjetas['cinecaptions'].toolTip()
+                and [t.color for t in fr.tarjetas.values()] == ['#7c4dff', '#F2BE4A', '#FF4386', '#FF8F2B'],
+                'la del que se ve va marcada, y cada una con su color')
+        imagen = fr.grab().toImage()
+        fondo = [imagen.pixelColor(t.x() + 60, t.y() + 6) for t in fr.tarjetas.values()]
+        revisar(fondo[0].blue() > fondo[1].blue() + 20 and fondo[1] == fondo[2] == fondo[3],
+                f'y la marca se ve: su fondo es distinto ({[c.name() for c in fondo]})')
+        # Que quepa: con montos normales, con montos enormes y con un programa caído
+        cortados = {}
+        for nombre, datos in (('normal', None), ('montos enormes', 9_876_543_00), ('caído', 'Sin conexión')):
+            if isinstance(datos, int):
+                for r in w.programas.values():
+                    r['resumen']['ventas'].update(ingresos_hoy=datos, ingresos_mes=datos * 3, ventas_hoy=1234)
+            elif datos:
+                w._programa_fallo('reservas', v.ApiError('no está configurada', 503))
+                w._programa_fallo('cineslide', v.ApiError('sin red', 0))
+            w._pintar_programas()
+            for ancho in (1100, 1440, 1920):
+                w.resize(ancho, 900)
+                esperar(lambda a=ancho: abs(fr.width() - (a - 50)) <= 16, f'la franja a {ancho} px')
+                w.franja_programas.grab()
+                mal = textos_cortados(w)
+                if mal or fr.juntos.width() * 5 + 48 > fr.width() + 5:
+                    cortados[f'{nombre} a {ancho}'] = mal
+        revisar(not cortados, f'a 1100, 1440 y 1920 px ningún texto sale cortado ni encima de otro {cortados}')
+        cerrar_ya(w)
+        srv.shutdown()
+
+        # Monedas distintas entre programas: por separado
+        srv, url = servidor()
+        for p in srv.datos_de('reservas').pedidos:
+            p['moneda'] = 'GTQ'
+        srv.datos_de('reservas').vender(monto=22900, moneda='GTQ')
+        w = ventana(url, mostrar=True)
+        j = w.franja_programas.juntos
+        revisar(j.monto() == '$194.00' and '+ Q229.00' in j.ventas[0] and 'GTQ' in j.toolTip() and '$' in j.mes[0] and 'Q' in j.mes[0]
+                and w.franja_programas.tarjetas['reservas'].monto() == 'Q229.00' and not textos_cortados(w),
+                f'con quetzales en uno y dólares en los otros no se suman: {j.monto()} {j.ventas[0]} · {j.mes[0]}')
+        cerrar_ya(w)
+
+        # --- Clic y teclado: cambia de programa (y los números de los 4 se quedan)
+        w = ventana(url)
+        w.setAttribute(v.Qt.WidgetAttribute.WA_DontShowOnScreen, v.QGuiApplication.platformName() != 'offscreen')
+        w.resize(1440, 900)
+        w.show()
+        w.activateWindow()
+        esperar(lambda: w.franja_programas.isVisible(), 'la ventana')
+        fr = w.franja_programas
+        antes = len(srv.acciones_programas['trailer'])
+        QTest.mouseClick(fr.tarjetas['trailer'], v.Qt.MouseButton.LeftButton)
+        revisar(w.config.producto == 'trailer' and w.api_url == f'{url}?programa=trailer' and fr.tarjetas['trailer'].marcada
+                and not fr.tarjetas['cinecaptions'].marcada and fr.tarjetas['cineslide'].monto() == '$38.00'
+                and w.pagina == 'resumen' and 'Tráiler automático' in w.btn_producto.text(),
+                'un clic en Tráiler automático: pasa a verlo, la marca se mueve y las demás tarjetas no se vacían')
+        esperar(lambda: w.intento_listo and quieto(w), 'cargar Tráiler automático')
+        revisar('$98.00' in w.t_hoy.valor.text() and 'panel' in srv.acciones_programas['trailer'][antes:]
+                and w.modelo_v.fila(0)['clave'].startswith('TA-') and srv.acciones_recibidas[-1] == 'resumen',
+                'carga sus ventas (claves TA-) y ahora es a CineCaptions al que se le pide solo el resumen')
+        t = fr.tarjetas['cineslide']
+        if v.QGuiApplication.platformName() == 'offscreen':   # (con una ventana de verdad el foco es del escritorio)
+            w.btn_producto.setFocus(v.Qt.FocusReason.TabFocusReason)
+            vistos = []
+            for _ in range(12):
+                QTest.keyClick(w.windowHandle(), v.Qt.Key.Key_Tab)
+                aplicacion().processEvents()
+                vistos.append(getattr(v.QApplication.focusWidget(), 'producto', None))
+            revisar([p for p in vistos if p] == list(v.PRODUCTOS), f'con Tab se llega a las 4, en orden ({vistos})')
+            t.setFocus(v.Qt.FocusReason.TabFocusReason)
+            aplicacion().processEvents()
+            con = t.grab().toImage()
+            w.btn_producto.setFocus(v.Qt.FocusReason.TabFocusReason)
+            aplicacion().processEvents()
+            sin = t.grab().toImage()
+            claro = v.QColor(v.VIOLETA_CLARO)
+            anillo = lambda im: sum(1 for x in range(20, im.width() - 20)
+                                    if abs(im.pixelColor(x, 3).red() - claro.red()) < 40 and im.pixelColor(x, 3).blue() > 180)
+            revisar(anillo(con) > 100 and anillo(sin) == 0, f'el foco se ve: un anillo claro ({anillo(con)} y {anillo(sin)} píxeles)')
+            t.setFocus(v.Qt.FocusReason.TabFocusReason)
+        QTest.keyClick(t, v.Qt.Key.Key_Return)
+        esperar(lambda: w.intento_listo and quieto(w), 'cargar CineSlide con Enter')
+        revisar(w.config.producto == 'cineslide' and '$38.00' in w.t_hoy.valor.text(), 'y con Enter (o espacio) también cambia')
+        revisar('CineSlide' in t.accessibleName() and '$38.00' in t.accessibleName() and 'viendo' in t.accessibleName(),
+                f'un lector de pantalla lo dice: «{t.accessibleName()}»')
+        n = len(srv.acciones_programas['cineslide'])
+        t.click()
+        revisar(len(srv.acciones_programas['cineslide']) == n and quieto(w), 'un clic en el que ya se ve no vuelve a cargar nada')
+        cerrar_ya(w)
+        srv.shutdown()
+
+        # --- Uno caído y otro sin configurar: solo lo dice su tarjeta
+        srv, url = servidor(programas_caidos=['cineslide'], programas_sin_configurar=['reservas'])
+        os.environ['CC_VENTAS_CONFIG'] = str(TEMPORAL / 'programas' / 'caidos')
+        w = ventana_programas(v.Configuracion(), url, notas)
+        fr = w.franja_programas
+        revisar(fr.tarjetas['cineslide'].estado == 'Sin conexión' and fr.tarjetas['reservas'].estado == 'Sin configurar'
+                and fr.tarjetas['trailer'].monto().startswith('$') and fr.juntos.titulo == '2 de 4 programas'
+                and 'CineSlide' in fr.juntos.toolTip() and 'Cinema Reservas' in fr.juntos.toolTip(),
+                f'caído y sin configurar: lo dicen sus tarjetas, los demás siguen y el total avisa «{fr.juntos.titulo}»')
+        revisar(not w.mensajes and not w.banda.isVisible() and not w._clave_mala and w.modelo_v.rowCount() == 24
+                and w.intento_listo and w.ultima is not None and not notas,
+                'sin ningún cuadro, sin banda, sin marcar la clave como mala y con el programa elegido completo')
+        def pedidas():
+            return {p: len(a) for p, a in srv.acciones_programas.items()}
+        antes = pedidas()
+        actualizar(w, auto=True)
+        revisar(pedidas() == {**antes, 'trailer': antes['trailer'] + 1},
+                'la actualización sola no insiste con el que falta configurar (descansa 10 min)')
+        srv.programas_sin_configurar.clear()
+        srv.programas_caidos.clear()
+        actualizar(w)
+        esperar(lambda: fr.juntos.titulo == 'Tus 4 programas', 'los 4 otra vez')
+        revisar(all(not t.estado for t in fr.tarjetas.values()) and not fr.juntos.faltan and fr.juntos.monto() != '',
+                'con «Actualizar» (F5) sí, y en cuanto contestan vuelven sus números')
+        # Un programa que no acepta la clave: es solo suyo, y no se le insiste (5 claves malas = 15 minutos frenado)
+        real = v.ClienteApi.resumen
+        intentos = []
+
+        def resumen_401(self):
+            if 'programa=reservas' in self.url:
+                intentos.append(1)
+                raise v._error_http(401, 'Clave de administrador incorrecta.', None)
+            return real(self)
+        v.ClienteApi.resumen = resumen_401
+        try:
+            for auto in (False, True, False):
+                actualizar(w, auto)
+        finally:
+            v.ClienteApi.resumen = real
+        revisar(len(intentos) == 1 and fr.tarjetas['reservas'].estado == 'Sin configurar' and not w._clave_mala
+                and not w.banda.isVisible() and not w.mensajes and 'no acepta esta clave' in fr.tarjetas['reservas'].toolTip(),
+                f'si otro no acepta la clave: solo su tarjeta, y no se le vuelve a mandar ni con F5 ({len(intentos)} intento)')
+        # La clave del que se ve sí está mal: a los otros no se les manda (cada uno contaría un intento malo)
+        srv.clave = 'otra-clave'
+        antes = pedidas()
+        actualizar(w)
+        revisar(w._clave_mala and pedidas() == antes and fr.tarjetas['cinecaptions'].estado == 'Clave rechazada',
+                'con la clave rechazada en el que se ve, a los otros no les sale ninguna petición')
+        cerrar_ya(w)
+        srv.shutdown()
+
+        # --- El aviso de una venta, de cualquiera de los 4
+        srv, url = servidor()
+        os.environ['CC_VENTAS_CONFIG'] = str(TEMPORAL / 'programas' / 'avisos')
+        slide = f'{url}?programa=cineslide'
+        notas.clear()
+        w = ventana_programas(v.Configuracion(), url, notas)
+        guardado = v.Configuracion().datos.get('ventas_avisadas') or {}
+        revisar(not notas and set(guardado) == {url, slide, f'{url}?programa=trailer', f'{url}?programa=reservas'}
+                and guardado[slide]['pagadas'] == 5, 'la primera vez no avisa de nada: guarda en config.json lo de cada API')
+        srv.datos_de('cineslide').vender('Ana Prueba', 2900)
+        actualizar(w)
+        revisar([n[:2] for n in notas] == [('¡Nueva venta!', 'Venta de CineSlide: $29.00. Haz clic para verla.')]
+                and w.aviso.texto.text() == 'Venta de CineSlide: $29.00' and w.config.producto == 'cinecaptions',
+                f'viendo CineCaptions se vende CineSlide: notificación y mensajito con el programa y el monto {[n[:2] for n in notas]}')
+        revisar(w._confeti is not None and w.franja_programas.tarjetas['cineslide']._contador.valor == 6700,
+                'con su confeti, y su tarjeta sube')
+        actualizar(w)
+        actualizar(w, auto=True)
+        revisar(len(notas) == 1, 'y no avisa dos veces de la misma')
+        srv.datos.vender('Beto Prueba', 2900)
+        srv.datos.vender('Carla Prueba', 1900)
+        srv.datos_de('trailer').vender('Dora Prueba', 4900)
+        actualizar(w)
+        revisar([n[1] for n in notas[1:]] == ['2 ventas de CineCaptions: $48.00. Haz clic para verlas.',
+                                              'Venta de Tráiler automático: $49.00. Haz clic para verla.'],
+                f'dos del que se ve y una de otro, cada una con lo suyo {[n[1] for n in notas[1:]]}')
+        notas[0][2]()   # el clic en la notificación de CineSlide
+        esperar(lambda: w.intento_listo and quieto(w), 'abrir las ventas de CineSlide')
+        revisar(w.config.producto == 'cineslide' and w.pagina == 'ventas' and w.modelo_v.fila(0)['nombre'] == 'Ana Prueba',
+                'el clic en la notificación abre Ventas de ESE programa, no Errores')
+        # La notificación de verdad: cada una lleva a lo suyo (la de un error sigue llevando a Errores)
+        adonde = []
+        w._abrir_errores = lambda: adonde.append('errores')
+        v.VentanaPrincipal._mostrar_notificacion(w, 'Error de un cliente', '1 error nuevo')
+        w._al_clic_notificacion()
+        v.VentanaPrincipal._mostrar_notificacion(w, '¡Nueva venta!', 'Venta', lambda: adonde.append('ventas'))
+        w._al_clic_notificacion()
+        v.VentanaPrincipal._mostrar_notificacion(w, 'Error de un cliente', '1 error nuevo')
+        w._al_clic_notificacion()
+        revisar(adonde == ['errores', 'ventas', 'errores'], 'un clic en la de un error abre Errores; en la de una venta, sus Ventas')
+        cerrar_ya(w)
+
+        # Con la app cerrada
+        notas.clear()
+        srv.datos_de('reservas').vender('Eva Prueba', 9900)
+        srv.datos_de('reservas').vender('Fito Prueba', 9900)
+        w = ventana_programas(v.Configuracion(), url, notas)   # (abre en CineSlide, donde quedó)
+        revisar([n[:2] for n in notas] == [('¡Ventas nuevas!', '2 ventas de Cinema Reservas: $198.00. Haz clic para verlas.')]
+                and w.config.producto == 'cineslide', f'lo que se vendió con la app cerrada se avisa al abrirla {[n[1] for n in notas]}')
+        cerrar_ya(w)
+        w = ventana_programas(v.Configuracion(), url, notas)
+        revisar(len(notas) == 1, 'y al volver a abrirla, ya no')
+
+        # El número baja (un reembolso por webhook y una eliminada desde otra computadora) y después entra una venta
+        notas.clear()
+        d = srv.datos_de('trailer')
+        d.pedidos[-1]['estado'] = 'reembolsado'
+        actualizar(w)
+        d.pedidos[0]['eliminada'] = servidor_prueba._f(d.ahora())
+        actualizar(w)
+        bajo = v.Configuracion().datos['ventas_avisadas'][f'{url}?programa=trailer']['pagadas']
+        revisar(not notas and bajo == 21 and not v.ERRORES, f'si el número baja (reembolso, eliminada) no avisa ni se rompe ({bajo})')
+        d.pedidos[0]['eliminada'] = None   # (la restauran desde esa otra computadora)
+        actualizar(w)
+        revisar(not notas, 'y si la restauran desde otra computadora, tampoco es una venta')
+        d.vender('Gina Prueba', 4900)
+        actualizar(w)
+        revisar([n[1] for n in notas] == ['Venta de Tráiler automático: $49.00. Haz clic para verla.'],
+                f'la siguiente venta de verdad se avisa una vez, con su monto {[n[1] for n in notas]}')
+        # Un pago sin completar que se eliminó y que el cliente terminó pagando: sí es una venta
+        notas.clear()
+        kevin = next(p for p in d.pedidos if p['estado'] == 'pendiente' and p['eliminada'])
+        time.sleep(1.1)   # (pagado DESPUÉS de eliminado, en otro segundo)
+        kevin.update(estado='pagado', pagado=servidor_prueba._f(d.ahora()), monto=4900)
+        actualizar(w)
+        revisar([n[1] for n in notas] == ['Venta de Tráiler automático. Haz clic para verla.'],
+                f'un pago eliminado que el cliente terminó pagando avisa (sin el monto: no es seguro) {[n[1] for n in notas]}')
+        cerrar_ya(w)
+
+        # Lo que cambia el dueño desde la propia app no es una venta (pero la que entre justo en ese momento, sí)
+        notas.clear()
+        config = v.Configuracion()
+        config.guardar_producto('cinecaptions')
+        w = ventana_programas(config, url, notas)
+        fila = next(dict(f) for f in w.modelo_v.filas if f['nombre'] == 'Sofía Rodríguez')
+        w._eliminar_venta(dict(fila), True)
+        esperar(lambda: quieto(w), 'eliminar')
+        actualizar(w)
+        w._eliminar_venta(dict(fila, eliminada=srv.datos.pedido(fila['id'])['eliminada']), False)
+        esperar(lambda: quieto(w), 'restaurar')
+        actualizar(w)
+        revisar(not notas and srv.datos.pedido(fila['id'])['eliminada'] is None, 'eliminar y restaurar una venta desde la app no avisa')
+        creadas = []
+        for producto in ('cinecaptions', 'cineslide'):
+            w._crear_licencia_en(producto, lambda clave, error: creadas.append(clave))
+            esperar(lambda: quieto(w), f'regalar una de {producto}')
+            actualizar(w)
+        revisar(not notas and [c[:3] for c in creadas] == ['CC-', 'CS-'] and srv.datos_de('cineslide').pedidos[-1]['monto'] == 0,
+                f'regalar una licencia (del que se ve o de otro) no avisa ({creadas})')
+        srv.datos.vender('Hugo Prueba', 2900)   # entra una venta y, antes de actualizar, el dueño elimina otra
+        w._eliminar_venta(dict(fila), True)
+        esperar(lambda: quieto(w), 'eliminar con una venta recién entrada')
+        actualizar(w)
+        revisar([n[1] for n in notas] == ['Venta de CineCaptions: $29.00. Haz clic para verla.'],
+                f'una venta que entra justo cuando el dueño elimina otra no se pierde {[n[1] for n in notas]}')
+        # Una gratis (cupón del 100 % o regalada desde otra computadora): se avisa, sin confeti
+        esperar(lambda: w._confeti is None, 'que acabe el confeti')
+        notas.clear()
+        srv.datos_de('trailer').vender('Iris Prueba', 0)
+        actualizar(w)
+        revisar([n[:2] for n in notas] == [('Licencia nueva', 'Licencia gratis de Tráiler automático. Haz clic para verla.')]
+                and w._confeti is None, f'una que no se cobró dice que es gratis, sin confeti {[n[1] for n in notas]}')
+        # Un resumen incompleto (el servidor contestó raro) no deja la cuenta en cero
+        cuenta = dict(w._ventas_avisadas())
+        w._programa_listo('cineslide', v.normalizar_resumen({'ok': True}))
+        actualizar(w)
+        revisar(len(notas) == 1 and w._ventas_avisadas() == cuenta, 'una respuesta sin los totales no cuenta como «cero ventas»')
+        cerrar_ya(w)
+
+        # --- El confeti: encima de todo, sin tapar clics, y se destruye solo
+        w = ventana_programas(v.Configuracion(), url, notas)
+        w.ir_a('resumen')   # (se abre en la última página que se vio)
+        w._celebrar('trailer')
+        c = w._confeti
+        aplicacion().processEvents()
+        t = w.franja_programas.tarjetas['trailer']
+        punto = t.mapTo(w, t.rect().center())
+        colores = {p['pincel'].color().name().lower() for p in c._piezas}
+        revisar(c.cuantos() == 120 and c.geometry() == w.rect() and c.isVisible() and '#f2be4a' in colores
+                and c.testAttribute(v.Qt.WidgetAttribute.WA_TransparentForMouseEvents) and c.focusPolicy() == v.Qt.FocusPolicy.NoFocus,
+                f'confeti: {c.cuantos()} papelitos con los colores del programa, sobre toda la ventana')
+        con_confeti = 0
+        fin = time.monotonic() + 1.2
+        while time.monotonic() < fin and not con_confeti:
+            aplicacion().processEvents()
+            time.sleep(0.05)
+            imagen = c.grab().toImage()
+            con_confeti = sum(1 for x in range(0, imagen.width(), 4) for y in range(0, imagen.height(), 4)
+                              if imagen.pixelColor(x, y).alpha() > 60)
+        revisar(con_confeti > 5, f'y se dibujan ({con_confeti} puntos)')
+        revisar(w.childAt(punto) is t, 'lo que hay debajo sigue siendo lo que recibe el mouse')
+        QTest.mouseClick(w.windowHandle(), v.Qt.MouseButton.LeftButton, v.Qt.KeyboardModifier.NoModifier, punto)
+        revisar(w.config.producto == 'trailer' and shiboken6.isValid(c), 'un clic a través del confeti llega a la tarjeta')
+        w.resize(1200, 800)
+        aplicacion().processEvents()
+        revisar(c.geometry() == w.rect(), 'si la ventana cambia de tamaño, el confeti también')
+        w._celebrar('cineslide')
+        revisar(w._confeti is c and c.cuantos() == 240, 'otra venta mientras cae: suma papelitos, sin otra capa')
+        inicio = time.monotonic()
+        esperar(lambda: w._confeti is None and not shiboken6.isValid(c), 'que el confeti se destruya', 12)
+        revisar(not w.findChildren(v.Confeti) and time.monotonic() - inicio < 8, 'a los ~2 s se destruye solo')
+        esperar(lambda: quieto(w), 'quieto')
+        w.showMinimized()
+        w._celebrar('reservas')
+        espero = w._confeti is None and w._celebrar_al_volver == 'reservas'
+        w.showNormal()
+        esperar(lambda: w._confeti is not None, 'el confeti al volver')
+        revisar(espero and w._celebrar_al_volver is None, 'con la ventana minimizada, el confeti espera a que el dueño vuelva')
+        esperar(lambda: w._confeti is None, 'que termine')
+        v.menos_movimiento = lambda: True
+        w._celebrar('trailer')
+        w._vaciar_datos()
+        actualizar(w)
+        revisar(w._confeti is None and w.grafica.crecida(0) == 1.0 and w.t_hoy._contador.state() == v.QVariantAnimation.State.Stopped,
+                'si el sistema pide menos movimiento: ni confeti, ni números que cuentan, ni barras que crecen')
+        v.menos_movimiento = lambda: False
+        cerrar_ya(w)
+
+        # --- Los números cuentan (solo cuando cambian) y las barras crecen al cargar o al cambiar de programa
+        visto = []
+        k = v.Contador(None, visto.append, paso=100)
+        k.poner(5800, True)
+        esperar(lambda: k.state() == v.QVariantAnimation.State.Stopped, 'que cuente hasta 5800')
+        revisar(visto[0] == 0 and visto[-1] == 5800 and visto == sorted(visto) and len(visto) > 3
+                and all(n % 100 == 0 for n in visto), f'el número cuenta de 0 a su valor en ~600 ms ({len(visto)} pasos)')
+        visto.clear()
+        k.poner(5800, True)
+        revisar(visto == [5800] and k.state() == v.QVariantAnimation.State.Stopped, 'si no cambió, no vuelve a contar')
+        k.poner(8750, True)
+        esperar(lambda: k.state() == v.QVariantAnimation.State.Stopped, 'que cuente hasta 8750')
+        revisar(visto[1] == 5800 and visto[-1] == 8750, 'si cambió, sigue desde donde estaba y termina en el valor exacto')
+        config = v.Configuracion()
+        config.datos['pagina'] = 'resumen'
+        config.guardar_producto('cinecaptions')
+        w = v.VentanaPrincipal(config, url)
+        w._auto.stop()
+        w._mostrar_notificacion = lambda *a: True
+        w.setAttribute(v.Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        w.resize(1440, 900)
+        w.show()
+        w.usar_clave(servidor_prueba.CLAVE)
+        w.actualizar_todo()
+        g, creciendo = w.grafica, []
+        esperar(lambda: creciendo.append(g.crecida(len(g.dias) - 1)) or (len(g.dias) and creciendo[-1] == 1.0 and quieto(w)),
+                'que crezcan las barras')
+        esperar(lambda: w.t_hoy._contador.state() == v.QVariantAnimation.State.Stopped, 'que termine de contar')
+        revisar(any(0 <= x < 1 for x in creciendo) and creciendo[-1] == 1.0 and g.crecida(0) == 1.0,
+                'las barras de la gráfica crecen al cargar y quedan en su alto')
+        revisar(re.sub('<.*', '', w.t_hoy.valor.text()) == v.monto_breve(w.resumen['ventas']['ingresos_hoy'])
+                and w.franja_programas.tarjetas['cinecaptions'].monto() == v.monto_breve(w.resumen['ventas']['ingresos_hoy']),
+                f"y los números terminan en su valor exacto ({v.monto_breve(w.resumen['ventas']['ingresos_hoy'])})")
+        arranques = []
+        g._crecer.stateChanged.connect(lambda nuevo, _viejo: arranques.append(nuevo) if nuevo == v.QVariantAnimation.State.Running else None)
+        actualizar(w)
+        revisar(not arranques, 'la actualización de cada 2 minutos no las vuelve a mover')
+        w.cambiar_producto('trailer')
+        esperar(lambda: arranques and quieto(w), 'otro programa')
+        revisar(len(arranques) == 1, 'al cambiar de programa vuelven a crecer')
+        cerrar_ya(w)
+
+        # --- En las capturas: todo en su estado final, sin avisos ni guardar nada
+        os.environ['CC_VENTAS_CONFIG'] = str(TEMPORAL / 'programas' / 'captura')
+        w = ventana(url, mostrar=True)
+        w._mostrar_notificacion = lambda *a: notas.append(a)
+        notas.clear()
+        srv.datos_de('cineslide').vender('Julia Prueba', 1900)
+        srv.datos.vender('Karla Prueba', 2900)
+        w.aviso.hide()
+        w.actualizar_todo()
+        esperar(lambda: w.intento_listo and quieto(w), 'actualizar en captura')
+        quietos = [w.grafica._crecer, w.t_hoy._contador, *(t._contador for t in w.franja_programas.tarjetas.values())]
+        revisar(all(x.state() == v.QVariantAnimation.State.Stopped for x in quietos) and w._confeti is None and not notas
+                and not w.aviso.isVisible() and 'ventas_avisadas' not in v.Configuracion().datos,
+                'en --captura no hay nada en movimiento, ni confeti, ni avisos, ni se guarda nada')
+        cerrar_ya(w)
+        srv.shutdown()
+    finally:
+        v.menos_movimiento = menos_real
+        os.environ['CC_VENTAS_CONFIG'] = config_antes
+    revisar(not v.ERRORES, f'los 4 programas: ningún error inesperado ({len(v.ERRORES)})')
+
+
+def prueba_programas_sin_salir():
+    """Con --api (o en --captura) nunca se llama a un servidor de verdad: se anota a qué dirección va cada petición."""
+    print('Los 4 programas (2.17): con --api o en --captura, nunca a los servidores de verdad')
+    aplicacion()
+    config_antes = os.environ['CC_VENTAS_CONFIG']
+    os.environ['CC_VENTAS_CONFIG'] = str(TEMPORAL / 'programas' / 'sin_salir')
+    enviar, idas = v.ClienteApi._enviar, []
+
+    def enviar_anotado(self, accion, cuerpo, cabeceras):
+        idas.append((self._host, accion))
+        if self._host == '127.0.0.1':
+            return enviar(self, accion, cuerpo, cabeceras)
+        raise v.ApiError('(las pruebas no salen de esta PC)', 0)   # (lo que iría a uno de verdad: se anota y no sale)
+    v.ClienteApi._enviar = enviar_anotado
+    try:
+        srv, url = servidor()
+        for producto in v.PRODUCTOS:   # abierta con --api en cualquiera de los 4, y pasando por todos
+            config = v.Configuracion()
+            config.datos['producto'] = producto
+            w = v.VentanaPrincipal(config, url, con_api=True)
+            w._auto.stop()
+            w._mostrar_notificacion = lambda *a: True
+            w.setAttribute(v.Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+            w.show()
+            w.usar_clave(servidor_prueba.CLAVE)
+            actualizar(w)
+            for otro in v.PRODUCTOS:
+                w.cambiar_producto(otro)
+                esperar(lambda: w.intento_listo and quieto(w), f'ver {otro}')
+            w._crear_licencia_en('reservas', lambda clave, error: None)   # (2.16: esto le hablaba al servidor de verdad)
+            esperar(lambda: quieto(w), 'licencia de otro programa')
+            revisar(w._cliente_app()._host == '127.0.0.1' and '?programa=' not in w._cliente_app().url,
+                    f'con --api, abierta en {v.PRODUCTOS[producto][0]}: hasta las actualizaciones de la app se le preguntan al de prueba')
+            cerrar_ya(w)
+        revisar({h for h, _a in idas} == {'127.0.0.1'} and len(idas) > 40 and srv.max_en_curso == 1,
+                f'{len(idas)} peticiones (los 4 programas, cambiar entre ellos, crear licencias) y todas al servidor de prueba')
+        srv.shutdown()
+
+        # --api a otro lado (no a esta PC): los otros programas no se consultan; cambiar de programa tampoco lleva a los de verdad
+        idas.clear()
+        w = v.VentanaPrincipal(v.Configuracion(), 'https://pruebas.example.com/pagos/admin.php', con_api=True)
+        w._auto.stop()
+        w._mensaje = lambda *a, **k: None
+        w.usar_clave(servidor_prueba.CLAVE)
+        actualizar(w)
+        w.cambiar_producto('cineslide')
+        esperar(lambda: w.intento_listo and quieto(w), 'cambiar de programa')
+        revisar({h for h, _a in idas} == {'pruebas.example.com'} and w.franja_programas.tarjetas['trailer'].estado == 'Sin consultar',
+                f'--api a otra dirección: solo se le habla a esa, y los otros dicen «Sin consultar» ({sorted(set(idas))})')
+        cerrar_ya(w)
+
+        # --captura sin --api: el que se ve se pide como siempre; a los otros tres, nada
+        idas.clear()
+        config = v.Configuracion()
+        config.guardar_producto('cinecaptions')
+        w = v.VentanaPrincipal(config, config.api, captura=True, solo_lectura=True)
+        w.usar_clave(servidor_prueba.CLAVE)
+        actualizar(w)
+        revisar({h for h, _a in idas} == {'cinecaptions.shop'} and all(
+                    w.franja_programas.tarjetas[p].estado == 'Sin consultar' for p in OTROS),
+                '--captura sin --api: a los otros tres programas no les pregunta nada')
+        cerrar_ya(w)
+
+        # Y sin --api ni captura (como la usa el dueño), sí: a los 4, cada uno en su admin.php
+        idas.clear()
+        w = v.VentanaPrincipal(v.Configuracion(), v.API_POR_DEFECTO)
+        revisar(w.api_url == v.Configuracion().api == v.API_POR_DEFECTO, 'sin --api, la de CineCaptions de siempre')
+        w._auto.stop()
+        w.usar_clave(servidor_prueba.CLAVE)
+        actualizar(w)
+        revisar([x for x in idas if x[1] == 'resumen'] == [('cinemaproductions.shop', 'resumen')] * 3
+                and [w._api_de_producto(p) for p in v.PRODUCTOS] == [api for _n, api in v.PRODUCTOS.values()]
+                and all(c.solo_lectura and c.tiempo == v.ESPERA_PROGRAMA_S for c in w._clientes_prog.values()),
+                'en el uso normal, el «resumen» de los otros tres va a sus admin.php (con un cliente de solo lectura)')
+        cerrar_ya(w)
+    finally:
+        v.ClienteApi._enviar = enviar
+        os.environ['CC_VENTAS_CONFIG'] = config_antes
+
+
 if __name__ == '__main__':
     inicio = time.monotonic()
     v.instalar_errores(con_ventanas=False)   # un error dentro de la ventana queda en v.ERRORES (y la prueba falla)
@@ -4096,8 +4714,10 @@ if __name__ == '__main__':
                    prueba_confirmar_eliminar, prueba_clave_estreno, prueba_actualizaciones, prueba_casos_ventana,
                    prueba_errores_clientes,
                    prueba_fichas, prueba_dos_capturas, prueba_recurso, prueba_visual, prueba_eliminar, prueba_versiones,
-                   prueba_cupones, prueba_crear_licencia, prueba_informe_y_borrar, prueba_conexion_y_registro):
+                   prueba_cupones, prueba_crear_licencia, prueba_informe_y_borrar, prueba_conexion_y_registro,
+                   prueba_programas_funciones, prueba_programas, prueba_programas_sin_salir):
         prueba()
+    revisar(not SALIDAS, f'ninguna prueba intentó conectarse fuera de esta PC {sorted(set(SALIDAS))}')
     revisar(not v.ERRORES, f'ningún error inesperado en toda la prueba ({len(v.ERRORES)})')
     print(f'\n{"TODO BIEN" if not FALLAS else f"{len(FALLAS)} FALLAS"} en {time.monotonic() - inicio:.1f} s')
     sys.exit(1 if FALLAS else 0)   # (al desarmar Qt, a veces el proceso se cae DESPUÉS de esto: mac/construir_ventas_mac.sh mira «TODO BIEN»)
