@@ -1,0 +1,169 @@
+# CineCaptions · By Cinema Productions
+# De la 6.14 publicada a los .dmg de la 6.15, en Macs de verdad (Apple Silicon e Intel), con el guion de actualizar de la propia 6.14, y mirando
+# el Dock: hasta la 6.14, al actualizar salía un segundo icono. Después, otra actualización con el código de la 6.15 (la carpeta no debe cambiar).
+# Va en el repositorio espejo, en una rama prueba-614… que se borra al terminar. Sin secretos. No publica ni toca nada.
+name: Actualizar desde la 6.14 (Mac)
+on:
+  workflow_dispatch:
+  push:
+    branches: ['prueba-614*']
+permissions:
+  contents: read
+  actions: read
+env:
+  ESPERADA: '6.15'
+  CODIGO_614: 1e352d20413f382d76be5d8ad9dfa0bc133a8bb2
+  PUBLICADAS: https://github.com/alejandropiedrasanta1-ui/CineCaptions-releases/releases/download
+jobs:
+  actualizar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {nombre: Intel, runner: macos-15-intel, clave: mac_x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    env:
+      NOMBRE: ${{ matrix.nombre }}
+      CLAVE: ${{ matrix.clave }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: El código de la 6.14 (el que llevan los clientes)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CODIGO_614 }}
+          path: viejo
+          sparse-checkout: 1_codigo
+      - name: El código de ahora
+        uses: actions/checkout@v7
+        with:
+          path: nuevo
+          sparse-checkout: 1_codigo
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: La 6.14 publicada y la 6.15 recién compilada
+        run: |
+          mkdir -p ~/p/fotos ~/p/nueva
+          curl -fsSL --retry 3 -o ~/p/v614.dmg "$PUBLICADAS/v6.14/CineCaptions_Mac_${NOMBRE}_6.14.dmg"
+          curl -fsSL --retry 3 -o ~/p/v614.json "$PUBLICADAS/v6.14/version.json"
+          ID=52017698460
+          echo "compilación de la 6.15 publicable: $ID"
+          gh run download "$ID" -R "$GITHUB_REPOSITORY" -n "CineCaptions-Mac-$NOMBRE" -D ~/p/nueva
+          ls ~/p/nueva/CineCaptions_Mac_${NOMBRE}_${ESPERADA}.dmg || { echo "FALLA la última compilación no es la $ESPERADA: $(ls ~/p/nueva)" | tee ~/p/resultado.txt; exit 1; }
+          shasum -a 256 ~/p/nueva/*.dmg | tee ~/p/huella_615.txt
+      - name: Instalar la 6.14, usarla, actualizar y mirar
+        run: |
+          python3 -B - <<'EOF' 2>&1 | tee -a ~/p/resultado.txt
+          import glob, hashlib, json, os, plistlib, shutil, subprocess, sys, time, urllib.parse
+          from pathlib import Path
+          sys.path.insert(0, 'viejo/1_codigo')
+          import actualizaciones as A                          # (el de la 6.14)
+          P, APP = Path.home() / 'p', Path('/Applications/CineCaptions.app')
+          def corre(*a, **k): return subprocess.run(list(a), capture_output=True, text=True, **k)
+          def version(): return plistlib.load(open(APP / 'Contents/Info.plist', 'rb'))['CFBundleShortVersionString']
+          def pids(): return [int(x) for x in corre('pgrep', '-f', str(APP / 'Contents/MacOS/CineCaptions')).stdout.split()]
+          def foto(n): corre('screencapture', '-x', '-t', 'jpg', str(P / 'fotos' / f'{n}.jpg'))
+          def firma(): return corre('codesign', '--verify', '--deep', '--strict', str(APP)).returncode == 0
+          def python(carpeta, codigo): return corre(sys.executable, '-B', '-c', f"import sys; sys.path.insert(0, {carpeta!r})\n" + codigo, timeout=1500)
+          mal = []
+          def mira(bien, que):
+              print('OK   ' if bien else 'FALLA', que, flush=True)
+              if not bien: mal.append(que)
+          def dock(cuando):
+              """Lo que hay en el Dock de CineCaptions: fijados, recientes y los programas abiertos que macOS pinta en él."""
+              d = plistlib.loads(subprocess.run(['defaults', 'export', 'com.apple.dock', '-'], capture_output=True).stdout)
+              def nuestro(t):
+                  x = t.get('tile-data') or {}
+                  return 'cinecaptions' in (x.get('bundle-identifier') or '').lower() or 'CineCaptions' in urllib.parse.unquote(str((x.get('file-data') or {}).get('_CFURLString')))
+              fij, rec = ([urllib.parse.unquote((t['tile-data'].get('file-data') or {}).get('_CFURLString', '?')) for t in d.get(k) or [] if nuestro(t)]
+                          for k in ('persistent-apps', 'recent-apps'))
+              vivos = [l.strip() for l in corre('lsappinfo', 'list').stdout.splitlines() if 'CineCaptions' in l and 'bundleID' not in l and 'path' not in l]
+              tipos = []
+              bloque = ''
+              for l in corre('lsappinfo', 'list').stdout.splitlines():
+                  if l[:1].strip() == '' and l.strip()[:1].isdigit() and ') "' in l: bloque = l
+                  if 'CineCaptions' in bloque and 'type="' in l: tipos.append(l.split('type="')[1].split('"')[0])
+              print(f'      Dock {cuando}: fijados={fij} recientes={rec} abiertos={tipos} carpeta={os.stat(APP).st_ino if APP.is_dir() else None}', flush=True)
+              return fij, rec, tipos
+          def cierra():
+              for x in pids(): corre('kill', '-TERM', str(x))
+              time.sleep(8)
+              for x in pids(): corre('kill', '-9', str(x))
+          v = json.load(open(P / 'v614.json'))['estable']['archivos'][os.environ['CLAVE']]
+          mira(hashlib.sha256(open(P / 'v614.dmg', 'rb').read()).hexdigest() == v['sha256'], 'el .dmg de la 6.14 es el publicado (SHA-256)')
+          # 1. la 6.14, copiada como hace su instalador (la app va oculta en el disco) y fijada en el Dock como hace ella
+          ms = A.montar_dmg(P / 'v614.dmg')
+          try:
+              app = next(p for m in ms for p in list(Path(m).glob('.CineCaptions.app')) + list(Path(m).glob('CineCaptions.app')))
+              shutil.rmtree(APP, ignore_errors=True); subprocess.run(['ditto', str(app), str(APP)], check=True)
+          finally:
+              A.desmontar(ms)
+          mira(version() == '6.14' and firma(), f'instalada la {version()}, con su firma en regla')
+          r = python('viejo/1_codigo', f"import instalar_mac as I; print(I.fijar_en_dock({str(APP)!r}))"); print('      fijada en el Dock:', (r.stdout or r.stderr).strip()[-200:]); time.sleep(8)
+          # 2. datos de mentira, y la 6.14 abierta de verdad
+          d = Path.home() / 'DaVinciSubtitles'
+          datos = {'licencia_de_prueba/licencia.dat': 'LICENCIA', 'proyectos/día 1.json': '{"palabras": ["hola", "año"]}', 'marcas/uno.json': '{"a": 1}'}
+          for r, t in datos.items():
+              (d / r).parent.mkdir(parents=True, exist_ok=True); (d / r).write_text(t, encoding='utf-8')
+          (d / 'preferencias.json').write_text(json.dumps({'go_estilo': 'plano', 'prueba': 'ñandú'}, ensure_ascii=False), encoding='utf-8')
+          subprocess.run(['open', str(APP)]); time.sleep(40); foto('1_la_614')
+          viejos = pids(); mira(bool(viejos), f'la 6.14 se abre ({len(viejos)} procesos)')
+          fij, rec, tipos = dock('con la 6.14 abierta'); mira(len(fij) == 1, 'la 6.14 queda fijada una vez')
+          # 3. lo que hace la 6.14 al actualizar: saca el .pkg del .dmg, lanza su guion con su propio PID y se cierra
+          nueva = glob.glob(str(P / 'nueva' / '*.dmg'))[0]
+          pkg = A._pkg_de_dmg(nueva); guion, reg = P / 'actualizar.sh', P / 'actualizacion.log'
+          guion.write_text(A.SCRIPT_MAC); guion.chmod(0o755)
+          principal = min(viejos) if viejos else 999999
+          p = subprocess.Popen(['/bin/bash', str(guion), str(principal), str(pkg), A.APP_MAC, str(reg), 'prueba'], start_new_session=True)
+          time.sleep(3)
+          for x in viejos: corre('kill', '-TERM', str(x))
+          p.wait(timeout=1200); time.sleep(75); foto('2_la_615')
+          print(reg.read_text(errors='replace')[-1500:])
+          # 4. qué quedó
+          mira(version() == os.environ['ESPERADA'], f'ahora es la {version()}')
+          mira(firma(), 'su firma está en regla')
+          ahora = pids(); mira(bool(ahora) and not set(ahora) & set(viejos), f'se ha vuelto a abrir sola ({len(ahora)} procesos)')
+          cambiados = [r for r, t in datos.items() if not (d / r).is_file() or (d / r).read_text(encoding='utf-8') != t]
+          mira(not cambiados, f'licencia, proyecto y marcas, idénticos {cambiados or ""}')
+          mira(json.loads((d / 'preferencias.json').read_text(encoding='utf-8')).get('prueba') == 'ñandú', 'los ajustes se conservan')
+          mira((APP / 'Contents').is_dir() and not list(Path('/Applications').glob('CineCaptions*.app.*')), 'no quedan copias a medias en Aplicaciones')
+          fij, rec, tipos = dock('después de actualizar'); mira(len(fij) == 1 and not rec and tipos.count('Foreground') == 1, f'un solo icono en el Dock (fijados {len(fij)}, recientes {len(rec)}, abiertos {tipos})')
+          # 5. abrirla otra vez con ella abierta: ni otra ventana ni otro icono
+          subprocess.run(['open', str(APP)]); time.sleep(10); subprocess.run(['open', '-n', str(APP)]); time.sleep(35); foto('3_abierta_otra_vez')
+          fij, rec, tipos = dock('tras abrirla otra vez'); mira(len(fij) == 1 and not rec and tipos.count('Foreground') == 1, f'abierta otra vez, un solo icono (abiertos {tipos})')
+          # 6. la siguiente actualización, con el código de la 6.15 y el programa abierto: la carpeta es la misma
+          carpeta = os.stat(APP).st_ino
+          r = python('nuevo/1_codigo', f'''import actualizaciones as A, actualizar_fondo as F
+          from pathlib import Path
+          F._destino_app = lambda: Path({str(APP)!r}); F.app_de_paso = lambda *_a: False
+          ms = A.montar_dmg(Path({nueva!r}))
+          try: print('devuelve', F._reemplazar_app(A.app_en_montajes(ms)))
+          finally: A.desmontar(ms)'''.replace('\n          ', '\n'))
+          print('      ', (r.stdout + r.stderr).strip()[-600:])
+          mira(r.returncode == 0 and os.stat(APP).st_ino == carpeta, 'la siguiente actualización cambia lo de dentro y la carpeta es la misma')
+          mira(version() == os.environ['ESPERADA'] and firma(), f'y sigue siendo la {version()}, con su firma en regla')
+          mira(not list(Path('/Applications').glob('CineCaptions*.app.*')), 'sin copias a medias')
+          cierra(); subprocess.run(['open', str(APP)]); time.sleep(60); foto('4_tras_la_siguiente')
+          mira(bool(pids()), 'se abre después de esa actualización')
+          fij, rec, tipos = dock('después de la siguiente'); mira(len(fij) == 1 and not rec and tipos.count('Foreground') == 1, f'un solo icono en el Dock (fijados {len(fij)}, recientes {len(rec)}, abiertos {tipos})')
+          cierra()
+          est = P / 'autoprueba.txt'; r = corre(str(APP / 'Contents/MacOS/CineCaptions'), '--tarea', 'verificar', str(est), timeout=600)
+          t = est.read_text(encoding='utf-8', errors='replace') if est.is_file() else ''
+          mira(r.returncode == 0 and '|FALLA' not in t, f'autoprueba de la app instalada: código {r.returncode}')
+          for f in glob.glob(str(d / '*.log')): print('--', f); print(open(f, errors='replace').read()[-1200:])
+          print('RESULTADO', 'BIEN' if not mal else f'{len(mal)} FALLOS: {mal}')
+          EOF
+          grep -q '^RESULTADO BIEN' ~/p/resultado.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Desde-614-${{ matrix.nombre }}
+          path: |
+            ~/p/resultado.txt
+            ~/p/huella_615.txt
+            ~/p/actualizacion.log
+            ~/p/autoprueba.txt
+            ~/p/fotos/
+          retention-days: 3
+          if-no-files-found: warn
