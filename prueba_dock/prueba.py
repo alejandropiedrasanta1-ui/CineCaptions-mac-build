@@ -582,6 +582,11 @@ def lento():
                 f = sample(f'l3_{vez}_{a}_app', min(todos), 2)
                 for l in principal(f):
                     di('     ', l)
+                for otro in sorted(todos)[1:3]:
+                    if a in (14, 55):
+                        di('     --- el motor', otro)
+                        for l in principal(sample(f'l3_{vez}_{a}_motor{otro}', otro, 1), 14):
+                            di('       ', l)
             if a in (14, 55):
                 f = sample(f'l3_{vez}_{a}_ws', servidor(), 2, raiz=True)
                 di('     --- WindowServer')
@@ -600,7 +605,7 @@ def lento():
     di('RESULTADO visto')
 
 
-VUELTAS = [('tal cual', {}), ('otra vez', {})]
+VUELTAS = [('sin el motor de las animaciones', {'go_sin_grafica': {'version': '6.15', 'cuando': int(time.time()), 'dias': 14}}), ('tal cual', {}), ('sin el motor otra vez', {'go_sin_grafica': {'version': '6.15', 'cuando': int(time.time()), 'dias': 14}})]
 MINI_QT = '''
 import sys, time
 t0 = time.time()
