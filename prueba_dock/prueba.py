@@ -476,5 +476,156 @@ def todo():
     di('RESULTADO', 'BIEN' if not FALLOS else f'{len(FALLOS)} FALLOS: ' + ' / '.join(FALLOS))
 
 
+# lento_parte.py: quién se queda parado en un Mac Intel con macOS 26 (el programa o la propia ventana del sistema). Se pega detrás de prueba.py.
+MU = P / 'muestras'
+
+
+def sample(nombre_, pid, s=2, raiz=False):
+    MU.mkdir(exist_ok=True)
+    f = MU / f'{nombre_}.txt'
+    try:
+        corre(*(['sudo', '-n'] if raiz else []), 'sample', pid, s, '-mayDie', '-file', f, timeout=60)
+        if raiz:
+            corre('sudo', '-n', 'chmod', '644', f)
+    except subprocess.TimeoutExpired:
+        di('   sample no terminó:', nombre_)
+    return f
+
+
+def principal(f, n=34):
+    """El hilo principal de una muestra: la rama más pesada."""
+    try:
+        t = f.read_text(errors='replace').splitlines()
+    except OSError:
+        return ['(sin muestra)']
+    i = next((k for k, l in enumerate(t) if 'com.apple.main-thread' in l or 'Main Thread' in l), None)
+    if i is None:
+        return ['(sin hilo principal)']
+    sal, prof = [t[i].strip()[:150]], -1
+    for l in t[i + 1:]:
+        if not l.strip() or ' Thread_' in l:
+            break
+        limpio = l.replace('+', ' ').replace('!', ' ').replace(':', ' ', 1).replace('|', ' ')
+        d = len(limpio) - len(limpio.lstrip())
+        if d <= prof:
+            break                                            # (solo la primera rama: la que más muestras lleva)
+        prof = d
+        sal.append(limpio.strip()[:150])
+    return sal[:3] + ['…'] + sal[-n:] if len(sal) > n + 3 else sal
+
+
+def foto(n):
+    t = time.time()
+    try:
+        corre('screencapture', '-x', '-t', 'jpg', FOTOS / f'{n}.jpg', timeout=60)
+    except subprocess.TimeoutExpired:
+        di('   la foto no terminó:', n)
+    di(f'   foto {n} en {time.time() - t:.1f} s')
+
+
+def uno(orden):
+    return corre('bash', '-c', orden).stdout.strip()
+
+
+def servidor():
+    return uno('pgrep -x WindowServer | head -1')
+
+
+def carga():
+    return uno("top -l 2 -n 6 -o cpu -stats pid,command,cpu,mem,time | tail -7 | tr '\\n' '|'")
+
+
+def lento():
+    (P / 'graficos.txt').write_text(uno('system_profiler SPDisplaysDataType SPHardwareDataType 2>/dev/null'))
+    di(uno("system_profiler SPDisplaysDataType | grep -i 'chipset\\|metal\\|vram\\|resolution' | tr '\\n' '|'"))
+    di('== el escritorio sin nada')
+    foto('l0_vacio')
+    di('  ', carga())
+    di('== TextEdit (de Apple)')
+    corre('open', '-a', 'TextEdit')
+    time.sleep(8)
+    foto('l1_textedit')
+    di('  ', carga())
+    for l in principal(sample('l1_textedit', uno('pgrep -x TextEdit | head -1') or 1)):
+        di('     ', l)
+    corre('killall', 'TextEdit')
+    for quien, extra in (('mini', ''), ('mini_marco', 'marco')):
+        di('== una ventana sencilla con la misma librería ·', quien)
+        guion = P / 'mini_qt.py'
+        guion.write_text(MINI_QT)
+        q = subprocess.Popen([sys.executable, str(guion), extra], stdout=open(P / f'{quien}.txt', 'w'), stderr=subprocess.STDOUT)
+        time.sleep(12)
+        foto('l2_' + quien)
+        for l in principal(sample('l2_' + quien, q.pid)):
+            di('     ', l)
+        q.kill()
+        di('  ', (P / f'{quien}.txt').read_text(errors='replace').strip().replace('\n', ' | ')[-700:])
+    di('== CineCaptions 6.15')
+    poner(glob.glob(str(P / 'nueva' / '*.dmg'))[0])
+    prefs(None)
+    di('  ', dentro("import prueba_gratis as p; print('prueba gratis:', p.empezar(), p.estado())"))
+    for vez, (que, cambia) in enumerate(VUELTAS):
+        di(f'== abierta · {que}')
+        prefs(None)
+        d = json.loads(PREFS.read_text())
+        d.update(cambia)
+        PREFS.write_text(json.dumps(d))
+        marca = largo_registro()
+        t0 = time.time()
+        corre('open', APP)
+        for a in (6, 14, 28, 55):
+            time.sleep(max(0, a - (time.time() - t0)))
+            foto(f'l3_{vez}_{a}')
+            todos = pids(APP)
+            di(f'   a los {a} s: procesos {todos} ·', carga())
+            if todos:
+                f = sample(f'l3_{vez}_{a}_app', min(todos), 2)
+                for l in principal(f):
+                    di('     ', l)
+            if a in (14, 55):
+                f = sample(f'l3_{vez}_{a}_ws', servidor(), 2, raiz=True)
+                di('     --- WindowServer')
+                for l in principal(f, 18):
+                    di('       ', l)
+        for l in registro_desde(marca).splitlines():
+            if 'Arranque completo' in l or 'sin responder' in l or 'ERROR' in l:
+                di('   registro:', l[:170])
+        cierra(APP)
+    shutil.copy(REG, P / 'registro_entero.txt')
+    for n in ('fallo_nativo.log', 'fallo_nativo.log.1', 'errores.log'):
+        o = REG.parent / n
+        if o.is_file():
+            shutil.copy(o, P / n)
+    (P / 'sistema.txt').write_text(uno("log show --last 12m --style compact --predicate '(process == \"CineCaptions\" OR process == \"WindowServer\" OR process == \"Dock\") AND (messageType == error OR messageType == fault)' 2>/dev/null | tail -400"))
+    di('RESULTADO visto')
+
+
+VUELTAS = [('tal cual', {}), ('otra vez', {})]
+MINI_QT = '''
+import sys, time
+t0 = time.time()
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPainter, QColor
+from PySide6.QtWidgets import QApplication, QWidget
+app = QApplication(sys.argv)
+print('QApplication', round(time.time() - t0, 2), flush=True)
+class V(QWidget):
+    n = 0
+    def paintEvent(self, e):
+        p = QPainter(self); p.fillRect(self.rect(), QColor(30, 120, 220)); p.setBrush(QColor('gold')); p.drawEllipse(40 + self.n * 6 % 700, 200, 200, 200); p.end(); V.n += 1
+v = V()
+if 'marco' in sys.argv:
+    v.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+    v.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+v.resize(1440, 890)
+t = time.time(); v.show(); print('show', round(time.time() - t, 2), flush=True)
+r = QTimer(); r.timeout.connect(v.update); r.start(16)
+def cuenta():
+    print('cuadros', V.n, 'a los', round(time.time() - t0, 1), flush=True)
+c = QTimer(); c.timeout.connect(cuenta); c.start(2000)
+app.exec()
+'''
+
+
 di(corre('sw_vers').stdout.replace('\n', ' '))
-{'mini': mini, 'real': real, 'sube': sube, 'tarjeta': tarjeta, 'arreglo': arreglo, 'todo': todo}[sys.argv[1]]()
+{'mini': mini, 'real': real, 'sube': sube, 'tarjeta': tarjeta, 'arreglo': arreglo, 'todo': todo, 'lento': lento}[sys.argv[1]]()
