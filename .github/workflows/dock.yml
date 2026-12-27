@@ -1,0 +1,57 @@
+# CineCaptions · By Cinema Productions
+# Qué deja otro icono de CineCaptions en el Dock y qué manera de lanzar el proceso de las animaciones no lo hace. En una rama prueba-dock…
+# que se borra al terminar. Sin secretos. No publica ni toca nada.
+name: El Dock del Mac (prueba)
+on:
+  push:
+    branches: ['prueba-dock*']
+permissions:
+  contents: read
+  actions: read
+env:
+  CODIGO_614: 1e352d20413f382d76be5d8ad9dfa0bc133a8bb2
+  PUBLICADAS: https://github.com/alejandropiedrasanta1-ui/CineCaptions-releases/releases/download
+  COMPILACION: '52055672989'
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  todo:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {maquina: macos-15-intel, nombre: Intel, modo: todo}
+          - {maquina: macos-26-intel, nombre: Intel, modo: todo}
+          - {maquina: macos-15-intel, nombre: Intel, modo: sube}
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 50
+    env:
+      NOMBRE: ${{ matrix.nombre }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CODIGO_614 }}
+          path: viejo
+          sparse-checkout: 1_codigo
+      - uses: actions/checkout@v7
+        with:
+          path: nuevo
+          sparse-checkout: |
+            1_codigo
+            prueba_dock
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: La 6.14 publicada y la 6.15 compilada
+        run: |
+          mkdir -p ~/p/fotos ~/p/nueva
+          curl -fsSL --retry 3 -o ~/p/v614.dmg "$PUBLICADAS/v6.14/CineCaptions_Mac_${NOMBRE}_6.14.dmg"
+          gh run download "$COMPILACION" -R "$GITHUB_REPOSITORY" -n "CineCaptions-Mac-$NOMBRE" -D ~/p/nueva
+          shasum -a 256 ~/p/nueva/*.dmg | tee ~/p/huella.txt
+      - name: Usarla, actualizarla y mirar
+        run: python3 -B nuevo/prueba_dock/prueba.py ${{ matrix.modo }} 2>&1 | tee ~/p/resultado.txt
+      - name: Lo que se guarda
+        if: always()
+        run: rm -rf ~/p/nueva ~/p/v614.dmg ~/p/*.pkg
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: {name: '${{ matrix.modo }}-${{ matrix.maquina }}', path: '~/p', retention-days: 1}
