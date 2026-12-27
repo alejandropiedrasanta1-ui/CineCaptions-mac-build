@@ -1,0 +1,47 @@
+# CineCaptions · By Cinema Productions
+# Qué deja otro icono de CineCaptions en el Dock y qué manera de lanzar el proceso de las animaciones no lo hace. En una rama prueba-dock…
+# que se borra al terminar. Sin secretos. No publica ni toca nada.
+name: El Dock del Mac (prueba)
+on:
+  push:
+    branches: ['prueba-dock*']
+permissions:
+  contents: read
+  actions: read
+env:
+  CODIGO_614: 1e352d20413f382d76be5d8ad9dfa0bc133a8bb2
+  PUBLICADAS: https://github.com/alejandropiedrasanta1-ui/CineCaptions-releases/releases/download
+  COMPILACION: '52017698460'
+  NOMBRE: Intel
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  real:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CODIGO_614 }}
+          path: viejo
+          sparse-checkout: 1_codigo
+      - uses: actions/checkout@v7
+        with:
+          path: nuevo
+          sparse-checkout: |
+            1_codigo
+            prueba_dock
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: La 6.14 publicada y la 6.15 compilada
+        run: |
+          mkdir -p ~/p/fotos ~/p/nueva
+          gh run download "$COMPILACION" -R "$GITHUB_REPOSITORY" -n "CineCaptions-Mac-$NOMBRE" -D ~/p/nueva
+      - name: La tarjeta de versión nueva
+        run: python3 -B nuevo/prueba_dock/prueba.py tarjeta 2>&1 | tee ~/p/tarjeta_resultado.txt
+      - name: Lo que se guarda
+        if: always()
+        run: rm -rf ~/p/nueva ~/p/v614.dmg ~/p/*.pkg
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: {name: dock-tarjeta, path: '~/p', retention-days: 1}
