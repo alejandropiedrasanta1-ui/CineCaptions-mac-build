@@ -48,3 +48,4 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: {name: 'arreglo-${{ matrix.maquina }}', path: '~/p', retention-days: 1}
+# segunda vez
