@@ -44,6 +44,7 @@ Pruebas de «CineCaptions Ventas» contra servidor_prueba.py (nunca contra el se
 En TODAS las pruebas, además, ninguna conexión sale de esta PC: la guardia de abajo la corta y la última revisión lo cuenta.
 
 Uso:  python prueba_acciones.py      (sale con código 0 si todo pasó)
+      python prueba_acciones.py prueba_isla prueba_cupones      (solo esas)
 """
 import copy
 import csv
@@ -1842,28 +1843,44 @@ def prueba_visual():
             and d.height() == d.layout().totalHeightForWidth(d.width()),
             '«Acerca de»: del alto justo de lo que tiene y las rutas largas caben enteras')
     d.close()
-    # La copia instalada (el .exe en %LOCALAPPDATA%\Programs\CineCaptions Ventas) dice «Instalada en»
+    # La copia instalada (2.18): en la carpeta que se eligió, con la marca del instalador, y TODO lo suyo ahí adentro
     guardado = {nombre: getattr(sys, nombre) for nombre in ('frozen',) if hasattr(sys, nombre)}
-    ejecutable, local = sys.executable, os.environ.get('LOCALAPPDATA')
+    ejecutable, config_env = sys.executable, os.environ.pop('CC_VENTAS_CONFIG')
+    elegida = (TEMPORAL / 'Mis programas ñ' / 'Ventas').resolve()
+    (elegida / 'Programa').mkdir(parents=True)
     try:
-        os.environ['LOCALAPPDATA'] = str(TEMPORAL / 'Local')
-        sys.frozen, sys.executable = True, str(TEMPORAL / 'Local' / 'Programs' / v.APP / 'CineCaptions Ventas.exe')
-        instalada = v.instalada()
+        sys.frozen, sys.executable = True, str(elegida / 'Programa' / 'CineCaptions Ventas.exe')
+        sin_marca = v.instalada(), v.carpeta_config()
+        (elegida / v.MARCA_CASA).write_text('x', encoding='utf-8')
+        instalada = v.instalada(), v.casa(), v.carpeta_config(), v.carpeta_temporal()
+        imagenes = Path(v.preparar_imagenes_qss()) if os.name == 'nt' else None
+        orden = v.ordenes_actualizar(elegida / 'Temp' / 'Instalar.exe', 'windows')
+        for nombre, dias in (('ccventas-nueva-vieja', 3), ('ccventas-nueva-deahora', 0)):
+            (elegida / 'Temp' / nombre).mkdir(parents=True, exist_ok=True)
+            os.utime(elegida / 'Temp' / nombre, (time.time() - dias * 86400,) * 2)
+        v.limpiar_descargas()
+        quedan = sorted(p.name for p in (elegida / 'Temp').glob('ccventas-*'))
+        (elegida / v.MARCA_CASA).unlink()
+        (elegida / 'Programa' / f'Desinstalar {v.APP}.exe').write_text('x', encoding='utf-8')
+        sin_marca_con_desinstalador = v.casa()
         sys.executable = str(TEMPORAL / 'dist' / 'CineCaptions Ventas.exe')
         suelta = v.instalada()
     finally:
+        os.environ['CC_VENTAS_CONFIG'] = config_env
         if 'frozen' in guardado:
             sys.frozen = guardado['frozen']
         elif hasattr(sys, 'frozen'):
             del sys.frozen
         sys.executable = ejecutable
-        if local is None:
-            os.environ.pop('LOCALAPPDATA', None)
-        else:
-            os.environ['LOCALAPPDATA'] = local
     if os.name == 'nt':
-        revisar(instalada and not suelta and not v.instalada(),
-                'instalada(): solo la copia de %LOCALAPPDATA%\\Programs (no un .exe suelto ni ventas.py)')
+        revisar(instalada == (True, elegida, elegida / 'Datos', elegida / 'Temp') and not suelta and not v.instalada(),
+                'instalada en la carpeta elegida: los ajustes van en Datos y lo temporal en Temp, dentro de ella')
+        revisar(not sin_marca[0] and sin_marca[1] == Path(os.environ['APPDATA']) / v.APP and sin_marca_con_desinstalador == elegida,
+                'sin la marca del instalador no es la instalada; si se borró la marca, la reconoce por el desinstalador')
+        revisar(elegida / 'Temp' in imagenes.parents and (imagenes / 'check.png').is_file(),
+                'las imágenes de la interfaz se dibujan en Temp de la carpeta elegida')
+        revisar(orden[-2:] == ['/carpeta', str(elegida)], 'la actualización se instala en la misma carpeta (/carpeta)')
+        revisar(quedan == ['ccventas-nueva-deahora'], 'una descarga vieja que quedó en Temp se quita; la de ahora no')
     else:   # Mac: «instalada» es la .app dentro de /Applications (ventas.instalada)
         revisar(not v.instalada(), 'instalada(): ventas.py sin compilar no cuenta como instalada')
     revisar(v.partir_monto('$29.00 USD') == ('$29.00', 'USD') and v.partir_monto('—') == ('—', ''),
@@ -2967,6 +2984,8 @@ def prueba_isla():
         QTest.mouseClick(w.btn_sub[hija], v.Qt.MouseButton.LeftButton)
         esperar_isla(w)
         b = isla.botones[madre]
+        revisar(w.btn_sub[hija].geometry().bottom() < w.sub_pestanas.height(),
+                f'{hija}: la raya de la pestaña elegida se ve entera ({w.btn_sub[hija].height()} de {w.sub_pestanas.height()} px)')
         revisar(w.pagina == hija and b.isChecked() and w.btn_sub[hija].isChecked() and w.sub_pestanas.isVisible()
                 and not w.lbl_sub.isVisible() and abs(isla.rect_pastilla().x() - b.x()) <= 1,
                 f'la pestaña «{w.btn_sub[hija].text()}» abre su parte; la isla sigue en «{b.texto}»')
@@ -2994,6 +3013,21 @@ def prueba_isla():
     revisar('<' not in w.lbl_titulo.text() and w.btn_producto.isVisible() and 'Tráiler automático' in w.btn_producto.text()
             and w.btn_producto.property('otro') is True and 'Tráiler automático' in v.nombre_producto_actual(),
             f'en Tráiler, junto al título, el botón del programa lo dice y resalta ({w.lbl_titulo.text()} · {w.btn_producto.text()})')
+    # 2.18: la isla nunca tapa el botón del programa, con ninguno de los cuatro nombres, en ninguna página ni ancho
+    medida, tapados = w.size(), []
+    for programa in v.PRODUCTOS:
+        w.cambiar_producto(programa)
+        for ancho in (1100, 1200, 1280, 1366, 1440):
+            w.resize(ancho, 720)
+            for pagina in ('resumen', 'clientes', 'cupones'):
+                w.ir_a(pagina)
+                aplicacion().processEvents()
+                isla.acomodar(al_instante=True)
+                boton = w.btn_producto.mapTo(raiz, v.QPoint(w.btn_producto.width(), 0)).x()
+                if boton >= isla.x():
+                    tapados.append((programa, ancho, pagina, boton, isla.x()))
+    revisar(not tapados, f'la isla no tapa el botón del programa a ningún ancho {tapados[:3]}')
+    w.resize(medida)
     w.cambiar_producto('cinecaptions')
     revisar(w.config.producto == 'cinecaptions' and w.windowTitle() == v.APP and 'CineCaptions' in w.btn_producto.text()
             and w.btn_producto.property('otro') is False and '<' not in w.lbl_titulo.text()
@@ -3081,6 +3115,18 @@ def prueba_cupones():
               '«NAVIDAD20»,': 'NAVIDAD20', '-_NAVIDAD20': 'NAVIDAD20', 'BLACK-FRIDAY_26': 'BLACK-FRIDAY_26', '...': '', None: ''}
     mal = {k: v.limpiar_codigo_cupon(k) for k, bien in sucios.items() if v.limpiar_codigo_cupon(k) != bien}
     revisar(not mal, f'el código de un cupón se limpia: sin tildes, rayas largas a guion, sin invisibles ni puntos ({mal})')
+    for nombre, d in (('Nuevo cupón', v.DialogoCupon(None, precio=2900)), ('Informe para soporte', v.DialogoSoporte(None, 'x\n' * 90))):
+        d.setAttribute(v.Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        d.show()
+        aplicacion().processEvents()
+        revisar(d.height() >= d.layout().totalHeightForWidth(d.width()), f'«{nombre}»: se abre con su alto justo, sin aplastar nada')
+        if nombre == 'Nuevo cupón':
+            d.porcentaje.setText('100')
+            aplicacion().processEvents()
+            aplicacion().processEvents()
+            revisar(d.aviso_gratis.isVisible() and d.height() >= d.layout().totalHeightForWidth(d.width()),
+                    'y si al 100 % sale el aviso, el diálogo crece con él')
+        d.close()
     d = v.DialogoCupon(None, precio=2900)
     d.codigo.setText('promoción–20. ')
     d._mayusculas(d.codigo.text())
@@ -4729,13 +4775,20 @@ if __name__ == '__main__':
     inicio = time.monotonic()
     v.instalar_errores(con_ventanas=False)   # un error dentro de la ventana queda en v.ERRORES (y la prueba falla)
     # (prueba_confirmar_eliminar y prueba_clave_estreno abren diálogos con exec(): antes de las capturas, ver arriba)
-    for prueba in (prueba_funciones, prueba_acciones, prueba_errores, prueba_importar, prueba_ventana, prueba_isla,
+    pruebas = (prueba_funciones, prueba_acciones, prueba_errores, prueba_importar, prueba_ventana, prueba_isla,
                    prueba_confirmar_eliminar, prueba_clave_estreno, prueba_actualizaciones, prueba_casos_ventana,
                    prueba_errores_clientes,
                    prueba_fichas, prueba_dos_capturas, prueba_recurso, prueba_visual, prueba_eliminar, prueba_versiones,
                    prueba_cupones, prueba_crear_licencia, prueba_informe_y_borrar, prueba_conexion_y_registro,
-                   prueba_programas_funciones, prueba_programas, prueba_programas_sin_salir):
-        prueba()
+                   prueba_programas_funciones, prueba_programas, prueba_programas_sin_salir)
+    # (2.18: con nombres, solo esas y en este mismo orden, para correr la batería en varios procesos a la vez:
+    #  python prueba_acciones.py prueba_isla prueba_cupones)
+    pedidas = set(sys.argv[1:])
+    if pedidas - {p.__name__ for p in pruebas}:
+        sys.exit(f'No conozco: {sorted(pedidas - {p.__name__ for p in pruebas})}')
+    for prueba in pruebas:
+        if not pedidas or prueba.__name__ in pedidas:
+            prueba()
     revisar(not SALIDAS, f'ninguna prueba intentó conectarse fuera de esta PC {sorted(set(SALIDAS))}')
     revisar(not v.ERRORES, f'ningún error inesperado en toda la prueba ({len(v.ERRORES)})')
     print(f'\n{"TODO BIEN" if not FALLAS else f"{len(FALLAS)} FALLAS"} en {time.monotonic() - inicio:.1f} s')

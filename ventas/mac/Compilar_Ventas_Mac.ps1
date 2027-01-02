@@ -47,7 +47,7 @@ if (-not $SoloDescargar) {
     git -C $espejo add -A ventas ".github/workflows/$flujo"
     git -C $espejo diff --cached --quiet
     if ($LASTEXITCODE -ne 0) {
-        Nativo { git -C $espejo commit -q -m "Ventas Mac $version`n`nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" }
+        Nativo { git -C $espejo commit -q -m "Ventas Mac $version`n`nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>" }
         Nativo { git -C $espejo push -q origin HEAD }
     } else { Write-Host '    (el espejo ya tenía esta versión)' }
     $sha = (git -C $espejo rev-parse HEAD).Trim()

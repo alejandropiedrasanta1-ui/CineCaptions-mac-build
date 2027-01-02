@@ -35,8 +35,9 @@ petición (la acción panel) al programa que se ve y, después, una muy ligera (
 misma cola. Si uno de esos tres falla, solo su tarjeta lo dice. Si el servidor publicado todavía es el anterior (sin las acciones nuevas), la app lo dice
 y sigue funcionando con lo que hay.
 
-La clave de administrador se guarda cifrada con DPAPI de Windows (solo este usuario de Windows puede leerla) en
-%APPDATA%\\CineCaptions Ventas\\config.json. En Mac (2.9) va en el Llavero de macOS (keyring) y config.json, sin la
+Instalada en Windows (2.18), TODO va en la carpeta que se eligió al instalar: Programa\\ (la app), Datos\\ (config.json y los
+registros) y Temp\\ (ver casa()). La clave de administrador se guarda cifrada con DPAPI de Windows (solo este usuario de
+Windows puede leerla) en Datos\\config.json; sin instalar, en %APPDATA%\\CineCaptions Ventas\\config.json. En Mac (2.9) va en el Llavero de macOS (keyring) y config.json, sin la
 clave, en ~/Library/Application Support/CineCaptions Ventas. El .dmg de Mac se arma en GitHub (mac/, ver su LEEME).
 
 Desde la terminal:
@@ -98,7 +99,7 @@ from shiboken6 import isValid
 from logo_ventas import icono_app, pixmap_logo   # ícono verde propio: no se confunde con el de CineCaptions
 
 APP = 'CineCaptions Ventas'
-VERSION = '2.17'   # (2.17: «Tus 4 programas» arriba del Resumen —hoy y este mes de cada uno y de los cuatro juntos; un clic y se ve ese—; la app vigila los 4 en cada actualización y avisa de la venta de cualquiera, también si entró con la app cerrada: notificación que abre Ventas de ese programa, parpadeo y confeti con sus colores; los números cuentan hasta su valor y las barras de la gráfica crecen —nada se mueve si el sistema pide menos movimiento—; con --api, los otros programas también son del servidor de prueba; 2.16: en «Crear licencia», la clave ya no sale cortada al generar otra —el recuadro tiene alto fijo y la ventana se mide con el texto de varias líneas—; 2.15: «Crear licencia» solo pide el programa: «Generar» y la clave sale en el mismo diálogo, grande, ya copiada y con «Copiar»; sin correo ni nombre; queda en Ventas de ese programa como «Licencia regalada» y, si es de otro programa, «Listo» lleva a sus ventas; 2.14: «Crear licencia» pide elegir el programa —cada uno con sus claves: CC-, TA-, CR-, CS-— y el botón dice cuál; el panel en pestañas más simple —las acciones del pago en «Pago»— y sin hueco en las cortas; la ficha del equipo empieza por la revisión; las fichas de Clientes se acomodan al angostar la ventana; instaladores más pulidos —Windows: la raya de la marca, un solo botón al terminar; Mac: la ventana del .dmg nueva y la ventanita «Instalando…» que ya no corta el error—; 2.13: «Crear licencia» en Ventas —regalar una licencia de CineCaptions, Tráiler automático, Cinema Reservas o CineSlide, con su correo— y «Regalada» debajo del monto; 2.12: también Tráiler automático, Cinema Reservas y CineSlide —Configuración › Producto— con las mismas páginas y la misma clave; las actualizaciones de la app se buscan siempre en el servidor de CineCaptions; 2.11.1: el cupón se limpia al escribirlo —tildes, rayas largas, invisibles, puntuación— y «Anunciar versión» dice que es un correo con tres descargas directas; 2.11: se actualiza sola desde el servidor —banda «Actualizar ahora», con avance— y se instala al instante: en Mac, doble clic en el .dmg con la ventanita «Instalando…»; en Windows, el instalador la abre al terminar; 2.10:en Errores, «Informe completo» —todos los errores con su informe técnico en un solo archivo— y «Borrar todo»; la interfaz, más pareja; en Mac, sin textos de Windows: el cuadro de la clave habla del Llavero, «esta Mac» y ⌘ en los atajos; 2.9: también en Mac —la clave en el Llavero, carpetas de macOS— con su .dmg Apple Silicon e Intel; 2.8: la página Cupones —crear, pausar y borrar cupones de descuento— y el cupón de cada venta; 2.7:el menú es la isla flotante de arriba, sin la barra lateral; 2.6: «Copiar resumen» de los errores; 2.5: las dos capturas del error, pantalla y ventana, de CineCaptions 5.73; 2.4: la ficha del equipo)
+VERSION = '2.18'   # (2.18: se elige la carpeta al instalar y todo va adentro: la app, los ajustes y los temporales, ver casa(); las pestañas con su raya a la vista)
 API_POR_DEFECTO = 'https://cinecaptions.shop/pagos/admin.php'
 # 2.12: los productos que se ven con esta app (Configuración › Producto). Cada uno con su admin.php; la clave es la misma.
 PRODUCTOS = {'cinecaptions': ('CineCaptions', API_POR_DEFECTO),
@@ -220,25 +221,61 @@ def carpeta_programa():
     return Path(__file__).resolve().parent
 
 
-def carpeta_instalacion():
-    """Donde la deja el instalador (solo para este usuario de Windows): %LOCALAPPDATA%\\Programs\\CineCaptions Ventas.
-    En Mac, la app arrastrada a Aplicaciones: /Applications/CineCaptions Ventas.app (el ejecutable va en Contents/MacOS)."""
-    if sys.platform == 'darwin':
-        return Path('/Applications') / f'{APP}.app' / 'Contents' / 'MacOS'
-    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'Programs' / APP
+MARCA_CASA = f'{APP}.casa'   # el archivo que deja el instalador en la carpeta elegida (Instalador.cs: Sitio.Marca)
+
+
+def casa():
+    """2.18 (el dueño: «que nada esté fuera de la carpeta que escogí al instalar»): la carpeta elegida al instalar en Windows,
+    con todo adentro: Programa\\ (esta app), Datos\\ (ajustes y registros) y Temp\\. None: sin instalar, o en Mac.
+    Se reconoce por la marca del instalador o, si alguien la borró, por el desinstalador junto al .exe."""
+    if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
+        return None
+    programa = carpeta_programa()
+    if programa.name.lower() != 'programa':
+        return None
+    try:
+        if (programa.parent / MARCA_CASA).is_file() or (programa / f'Desinstalar {APP}.exe').is_file():
+            return programa.parent
+    except OSError:
+        pass
+    return None
+
+
+def carpeta_temporal():
+    """Donde van los archivos temporales de la app: Temp\\ en su carpeta (2.18) o, sin instalar y en Mac, la del sistema."""
+    raiz = casa()
+    if raiz is not None:
+        try:
+            (raiz / 'Temp').mkdir(exist_ok=True)
+            return raiz / 'Temp'
+        except OSError:   # (sin permiso para escribir ahí: la del sistema)
+            pass
+    return Path(tempfile.gettempdir())
+
+
+def limpiar_descargas(dias=1):
+    """Las descargas de versiones nuevas que quedaron en Temp\\ (una que se cortó; la que se instala se quita sola). Solo las
+    de hace más de un día: nunca la que se está bajando."""
+    raiz = casa()
+    if raiz is None:
+        return
+    import shutil
+    for carpeta in (raiz / 'Temp').glob('ccventas-nueva-*'):
+        try:
+            if time.time() - carpeta.stat().st_mtime > dias * 86400:
+                shutil.rmtree(carpeta, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def instalada():
     """¿Es la copia instalada? (no un .exe suelto ni ventas.py). En Mac: una .app dentro de Aplicaciones."""
     if not getattr(sys, 'frozen', False):
         return False
-    try:
-        if sys.platform == 'darwin':
-            return carpeta_programa().as_posix().endswith('.app/Contents/MacOS') and \
-                carpeta_programa().as_posix().startswith(('/Applications/', str(Path.home() / 'Applications') + '/'))
-        return carpeta_programa() == carpeta_instalacion().resolve()
-    except OSError:
-        return False
+    if sys.platform == 'darwin':
+        return carpeta_programa().as_posix().endswith('.app/Contents/MacOS') and \
+            carpeta_programa().as_posix().startswith(('/Applications/', str(Path.home() / 'Applications') + '/'))
+    return casa() is not None
 
 
 def recurso(nombre):
@@ -774,6 +811,8 @@ def descifrar_clave(guardada):
 def carpeta_config():
     if os.environ.get('CC_VENTAS_CONFIG'):   # las pruebas (Windows y Mac) usan una carpeta aparte, nunca la real
         return Path(os.environ['CC_VENTAS_CONFIG'])
+    if casa() is not None:   # 2.18: en la carpeta que se eligió al instalar
+        return casa() / 'Datos'
     if os.name == 'nt':
         return Path(os.environ.get('APPDATA') or Path.home() / 'AppData' / 'Roaming') / APP
     if sys.platform == 'darwin':
@@ -782,7 +821,7 @@ def carpeta_config():
 
 
 class Registro:
-    """2.16: registro.log en la carpeta de configuración (Windows: %APPDATA%\\CineCaptions Ventas; Mac: ~/Library/
+    """2.16: registro.log en la carpeta de configuración (Windows: Datos\\ de la carpeta elegida; Mac: ~/Library/
     Application Support/CineCaptions Ventas). Una línea por cosa que pasa: el arranque (versión, sistema, Qt), cada
     petición al servidor (acción, código, milisegundos; NUNCA la clave ni lo que se manda), errores, Llavero,
     actualizaciones. Pasa de 1 MB → registro.1.log (se guardan 2). Lo junta todo «Informe para soporte» (⚙)."""
@@ -855,7 +894,7 @@ def _llavero():
 
 
 class Configuracion:
-    """%APPDATA%\\CineCaptions Ventas\\config.json: dirección de la API, clave cifrada y preferencias de la ventana.
+    """config.json, en carpeta_config() (Windows: Datos\\ de la carpeta elegida al instalar): dirección de la API, clave cifrada y preferencias de la ventana.
     En Mac: ~/Library/Application Support/CineCaptions Ventas/config.json y la clave en el Llavero."""
 
     def __init__(self):
@@ -2153,7 +2192,8 @@ def icono(nombre, color=TEXTO_SUAVE, tam=18):
 
 def preparar_imagenes_qss():
     """La hoja de estilos necesita archivos para las flechas y la palomita: se dibujan en una carpeta temporal."""
-    carpeta = Path(tempfile.gettempdir()) / 'cinecaptions-ventas-ui'
+    raiz = casa()
+    carpeta = carpeta_temporal() / ('interfaz' if raiz is not None else 'cinecaptions-ventas-ui')
     try:
         carpeta.mkdir(exist_ok=True)
         for archivo, nombre, color, tam, grosor in (('abajo', 'abajo', TEXTO_SUAVE, 16, 2.0),
@@ -2184,6 +2224,8 @@ QMenu::item:selected { background: @SUPERFICIE_2; }
 QMenu::item:disabled { color: @TEXTO_TENUE; }
 QMenu::separator { height: 1px; background: @BORDE; margin: 4px 8px; }
 QMenu::icon { padding-left: 8px; }
+QMenu::indicator { width: 12px; height: 12px; margin-left: 10px; }
+QMenu::indicator:checked { image: url("@IMG/check.png"); }
 
 QLabel#subtitulo, QLabel#cargando { color: @TEXTO_TENUE; font-size: 12px; }
 QLabel#suave { color: @TEXTO_SUAVE; }
@@ -2311,10 +2353,10 @@ QScrollArea#panelScroll, QWidget#panelContenido { background: transparent; borde
 QLabel#miniatura { background: @FONDO; border: 1px solid @BORDE; border-radius: @RADIO_CONTROL; }
 QLabel#iniciales { background: @SUPERFICIE_2; border: 1px solid @BORDE_FUERTE; border-radius: 15px; color: @VIOLETA_CLARO; }
 QFrame#bloqueCliente { background: transparent; border: 0; }
-QPushButton#pestana { background: transparent; border: 0; border-radius: 0; padding: 0 0 9px 0; color: @TEXTO_SUAVE;
-    font-weight: 600; }
+QPushButton#pestana { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    min-height: 18px; padding: 0 0 9px 0; color: @TEXTO_SUAVE; font-weight: 600; }
 QPushButton#pestana:hover { color: @TEXTO; }
-QPushButton#pestana:checked { color: @TEXTO; border-bottom: 2px solid @ROSA; }
+QPushButton#pestana:checked { color: @TEXTO; border-bottom-color: @ROSA; }
 QLabel#miniatura:hover { border-color: @VIOLETA; }
 QScrollArea#visorCaptura, QScrollArea#visorCaptura > QWidget > QWidget { background: @FONDO; border: 0; }
 QFrame#seccion { background: transparent; border: 0; border-top: 1px solid @BORDE; border-radius: 0; }
@@ -2346,7 +2388,7 @@ QLabel#soloLectura { color: @VIOLETA_CLARO; background: rgba(124, 77, 255, 26); 
 
 QLabel#paginaSub { color: @TEXTO_TENUE; font-size: 13px; }
 QPushButton#subpestana { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
-    padding: 0 0 2px 0; color: @TEXTO_TENUE; font-size: 13px; font-weight: 600; }
+    min-height: 17px; padding: 0 0 4px 0; color: @TEXTO_TENUE; font-size: 13px; font-weight: 600; }
 QPushButton#subpestana:hover { color: @TEXTO_SUAVE; }
 QPushButton#subpestana:checked { color: @TEXTO; border-bottom-color: @ROSA; }
 QLabel#numeroGrande { font-size: 28px; font-weight: 600; background: transparent; }
@@ -2472,8 +2514,19 @@ def fijar_fuente(app):
     app.setFont(fuente(13))
 
 
+def alto_justo(dialogo):
+    """2.18: que un diálogo nunca quede más bajo que lo suyo. Qt mide los textos de varios renglones como si fueran de uno: en
+    «Informe para soporte» los botones pisaban el cuadro y en «Nuevo cupón» las filas salían aplastadas. Solo crece."""
+    lay = dialogo.layout()
+    if lay is None or not lay.hasHeightForWidth() or dialogo.minimumHeight() == dialogo.maximumHeight():
+        return
+    alto = lay.totalHeightForWidth(dialogo.width())
+    if alto > dialogo.height():
+        dialogo.resize(dialogo.width(), alto)
+
+
 class FiltroVentanas(QObject):
-    """Cada ventana o diálogo que se abre recibe la barra de título oscura. Si Windows cambia el tema (claro, oscuro,
+    """2.18: un diálogo que se abre, o que cambia por dentro, crece hasta su alto justo (alto_justo). Cada ventana o diálogo que se abre recibe la barra de título oscura. Si Windows cambia el tema (claro, oscuro,
     contraste), vuelve a poner Inter en las tablas y los menús (ver fijar_fuente). Un botón o una casilla a la que se
     llega con Tab lleva la propiedad «teclado» (el borde violeta de la hoja de estilos): así el foco se ve al usar el
     teclado, pero no se queda marcado el botón al que se le dio clic."""
@@ -2481,6 +2534,9 @@ class FiltroVentanas(QObject):
 
     def eventFilter(self, objeto, evento):
         tipo = evento.type()
+        if tipo in (QEvent.Type.Show, QEvent.Type.LayoutRequest) and isinstance(objeto, QDialog) \
+                and (tipo == QEvent.Type.Show or objeto.isVisible()):
+            alto_justo(objeto)
         if tipo == QEvent.Type.Show and isinstance(objeto, QWidget) and objeto.isWindow() \
                 and not objeto.property('_barra_oscura'):
             objeto.setProperty('_barra_oscura', True)
@@ -5592,7 +5648,14 @@ class ListaRecientes(QFrame):
             if cuantas != self.cuantas:
                 self.cuantas = cuantas
                 luego(self, 0, self._pintar)   # (fuera del cambio de tamaño)
+            self._repartir()
         return False
+
+    def _repartir(self):
+        """2.18: con la lista llena, lo que sobra (menos de una fila) va entre las filas: no queda un hueco abajo."""
+        llena = self.cargando or len(self.ventas) >= self.cuantas
+        sobra = self.cuerpo.height() - self.cuantas * FilaReciente.ALTO
+        self._filas.setSpacing(max(0, sobra) // self.cuantas if llena else 0)
 
     def poner(self, ventas, mensaje='Todavía no hay ventas.'):
         self.ventas, self.cargando, self.mensaje = list(ventas), False, mensaje
@@ -5604,6 +5667,7 @@ class ListaRecientes(QFrame):
 
     def _pintar(self):
         vaciar(self._filas)
+        self._repartir()
         if self.cargando:
             for _ in range(self.cuantas):
                 self._filas.addWidget(FilaReciente())
@@ -7399,8 +7463,8 @@ def mensaje(parent, titulo, texto, tipo='error'):
 
 
 class DialogoAcerca(QDialog):
-    """«Acerca de»: la versión, la carpeta desde donde corre la app (la de la instalación, con el .exe; «Abrir carpeta»
-    la abre en el Explorador) y la de la configuración. Del alto justo de lo que tiene (ver el final de __init__)."""
+    """«Acerca de»: la versión, la carpeta de la app (la que se eligió al instalar; «Abrir carpeta» la abre en el
+    Explorador) y la de los ajustes. Del alto justo de lo que tiene (ver el final de __init__)."""
     ANCHO = 520
 
     def __init__(self, parent=None):
@@ -7425,22 +7489,19 @@ class DialogoAcerca(QDialog):
         cabeza.addLayout(col, 1)
         lay.addLayout(cabeza)
         lay.addSpacing(4)
-        texto = etiqueta('Ventas de Recurrente, canjes de Gumroad, licencias, versiones de CineCaptions y los errores que '
-                         'les salen a tus clientes. Nuevo en la 2.4: la ficha técnica de cada equipo (sistema, procesador, '
-                         'memoria, tarjeta gráfica y su driver, discos, Resolve, motores y lo que revisó CineCaptions), en '
-                         'el error y en «Ficha» de los equipos de la licencia.', 'suave')
+        texto = etiqueta('Las ventas, licencias, cupones y errores de tus 4 programas.', 'suave')
         texto.setWordWrap(True)
         lay.addWidget(texto)
         caja = QFrame()
         caja.setObjectName('caja')
         lc = QVBoxLayout(caja)
         lc.setContentsMargins(16, 14, 16, 14)
-        self.carpeta = carpeta_programa()
+        self.carpeta = casa() or carpeta_programa()
         self.ficha = Ficha()
         # (las rutas se cortan después de cada «\»: un nombre largo nunca se sale de la caja. Por el espacio invisible
         # no se seleccionan; «Abrir carpeta» abre la de la app)
         self.ficha.poner([('Instalada en' if instalada() else 'Corre desde', ruta_partible(self.carpeta), None),
-                          ('Configuración', ruta_partible(carpeta_config()), None)], seleccionable=False)
+                          ('Ajustes', ruta_partible(carpeta_config()), None)], seleccionable=False)
         lc.addWidget(self.ficha)
         lay.addWidget(caja)
         if instalada():
@@ -7554,9 +7615,8 @@ class DialogoCupon(QDialog):
         margenes_dialogo(lay)
         cabeza_dialogo(lay, 'cupon', 'Nuevo cupón de descuento' if nuevo else f"Cupón {cupon['codigo']}")
         ahora = f' (hoy cuesta {dinero(precio, moneda)})' if precio else ''
-        texto = etiqueta(f'El cliente lo escribe en la tarjeta de precio de cinecaptions.shop o abre su enlace, y paga '
-                         f'menos en Recurrente{ahora}. Con el 100 % la licencia sale gratis, sin pagar. La fecha de '
-                         'vencimiento va en hora de Guatemala.' if nuevo else
+        texto = etiqueta(f'El cliente lo escribe al pagar o abre su enlace{ahora}. Con el 100 % la licencia sale gratis. '
+                         'Vence en hora de Guatemala.' if nuevo else
                          'Los cambios valen para las compras que vienen; las ventas que ya se hicieron no cambian.', 'suave')
         texto.setWordWrap(True)
         lay.addWidget(texto)
@@ -9026,6 +9086,20 @@ def correo_aviso(detalle):
     return None
 
 
+def caja_pestanas(*partes):
+    """2.18: las pestañas y lo suyo sin espacio en medio: la raya de la elegida queda justo sobre la línea de abajo."""
+    caja = QWidget()
+    lay = QVBoxLayout(caja)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(0)
+    for parte in partes:
+        if isinstance(parte, int):
+            lay.addSpacing(parte)
+        else:
+            lay.addWidget(parte)
+    return caja
+
+
 class PilaPestanas(QWidget):
     """Las pestañas del panel, una sobre otra y solo se ve una; mide solo la que se ve. (Con QStackedWidget, el alto era el
     de la pestaña más alta: su heightForWidth no hace caso de la política Ignored y «Pago» salía con hueco y barra.)"""
@@ -9329,9 +9403,9 @@ class PanelDetalle(QFrame):
         self._pestana_elegida = 'licencia'
         self._visibles = set()
         # (sin raya propia debajo de las pestañas: la primera sección de cada una ya trae la suya)
-        for w in (self.vacio, self.cabeza, self.caja_error, self.nota_servidor, self.barra_pestanas):
+        self.caja_pestanas = caja_pestanas(self.barra_pestanas, self.pila)
+        for w in (self.vacio, self.cabeza, self.caja_error, self.nota_servidor, self.caja_pestanas):
             self.lay.addWidget(w)
-        self.lay.addWidget(self.pila)
         self.lay.addStretch(1)
         self.mostrar_vacio()
 
@@ -9343,7 +9417,7 @@ class PanelDetalle(QFrame):
         hay = [clave for clave, _t, secciones in self.PESTANAS if any(s in self._visibles for s in secciones)]
         for clave, b in self.btn_pestana.items():
             b.setVisible(clave in hay)
-        for w in (self.barra_pestanas, self.pila):
+        for w in (self.caja_pestanas, self.barra_pestanas, self.pila):
             w.setVisible(bool(hay))
         if hay:
             self._elegir_pestana(self._pestana_elegida if self._pestana_elegida in hay else hay[0])
@@ -10137,7 +10211,8 @@ class MiniaturaCaptura(QLabel):
     def heightForWidth(self, ancho):
         if self.imagen is None or self.imagen.isNull() or not self.imagen.width():
             return 120
-        return max(60, min(420, round(ancho * (self.proporcion or self.imagen.height() / self.imagen.width()))))
+        # (de 4 en 4: lado a lado, una suele ser 1 px más ancha y el texto de debajo quedaba a distinta altura)
+        return max(60, min(420, 4 * round(ancho * (self.proporcion or self.imagen.height() / self.imagen.width()) / 4)))
 
     def sizeHint(self):
         return QSize(320, self.heightForWidth(320))
@@ -10151,9 +10226,20 @@ class MiniaturaCaptura(QLabel):
             self.setPixmap(QPixmap())
             return
         dpr = self.devicePixelRatioF()
-        pix = QPixmap.fromImage(self.imagen.scaled(QSize(round(self.width() * dpr), round(self.heightForWidth(self.width()) * dpr)),
-                                                   Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        ancho, alto = max(1, self.width() - 2), max(1, self.heightForWidth(self.width()) - 2)   # (por dentro del borde)
+        imagen = self.imagen.scaled(QSize(round(ancho * dpr), round(alto * dpr)),
+                                    Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        pix = QPixmap(round(ancho * dpr), round(alto * dpr))
         pix.setDevicePixelRatio(dpr)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        forma = QPainterPath()
+        forma.addRoundedRect(QRectF(0, 0, ancho, alto), RADIO_CONTROL - 1, RADIO_CONTROL - 1)
+        p.setClipPath(forma)
+        an, al = imagen.width() / dpr, imagen.height() / dpr
+        p.drawImage(QRectF((ancho - an) / 2, (alto - al) / 2, an, al), imagen)
+        p.end()
         self.setPixmap(pix)
 
     def mouseReleaseEvent(self, e):
@@ -10523,9 +10609,11 @@ class PanelError(QFrame):
         le.addWidget(self.error_texto)
         le.addWidget(reintentar, 0, Qt.AlignmentFlag.AlignLeft)
 
-        for w in (self.vacio, self.cabeza, self.caja_error, self.barra_pestanas, self.raya_pestanas):
+        self.caja_pestanas = caja_pestanas(self.barra_pestanas, self.raya_pestanas, 12, self.pila)
+        self.caja_pestanas.layout().setStretchFactor(self.pila, 1)
+        for w in (self.vacio, self.cabeza, self.caja_error):
             self.lay.addWidget(w)
-        self.lay.addWidget(self.pila, 1)   # (la pestaña se queda con el alto que sobra)
+        self.lay.addWidget(self.caja_pestanas, 1)   # (la pestaña se queda con el alto que sobra)
         self.lay.addStretch(0)
         self.mostrar_vacio()
 
@@ -10539,7 +10627,7 @@ class PanelError(QFrame):
         self.sec_acc.setVisible(self.cabeza in visibles)
         self.caja_error.setVisible(self.caja_error in visibles)
         con_pestanas = self.sec_info in visibles or self.sec_inf in visibles
-        for w in (self.barra_pestanas, self.raya_pestanas, self.pila):
+        for w in (self.caja_pestanas, self.barra_pestanas, self.raya_pestanas, self.pila):
             w.setVisible(con_pestanas)
         if con_pestanas:
             hay = bool(cuales_captura(self.error()))   # (2.5: la de la pantalla o la de la ventana)
@@ -10760,6 +10848,7 @@ def falta_servidor_licencias(producto):
 
 
 HOLGURA_ISLA = 12   # 2.7 (2.14: de 16 a 12, para que quepan las 8 páginas): lo que la isla deja libre junto al título y a «Exportar CSV» (si no cabe, cierra nombres)
+SEPARA_PRODUCTO = 12   # entre el título de la página y el botón del programa
 SERVIDOR_SIN_ELIMINAR = ('Tu servidor todavía no sabe eliminar ventas: falta subir el pagos/admin.php nuevo. La venta '
                          'sigue igual que antes.')
 SERVIDOR_SIN_BORRAR_ERRORES = ('Falta subir el pagos/admin.php nuevo (el de la app 2.10) para poder borrarlos. Los errores '
@@ -10923,13 +11012,13 @@ class VentanaPrincipal(QMainWindow):
         titulo.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, -0.3)   # (Inter grande se ve mejor un poco más junta)
         self.lbl_titulo.setFont(titulo)
         self.lbl_sub = Recortada('', 'paginaSub')
-        self.lbl_sub.setFixedHeight(24)
+        self.lbl_sub.setFixedHeight(28)
         # 2.14: en Clientes y Ventas, en vez del subtítulo, sus pestañas («Clientes · Avisos enviados», «Recurrente ·
         # Gumroad»); del mismo alto que el subtítulo: la página no salta al cambiar
         self.sub_pestanas = QWidget()
-        self.sub_pestanas.setFixedHeight(24)
+        self.sub_pestanas.setFixedHeight(28)   # (2.18: 24 → 28, para que quepa la raya de la elegida)
         sp = QHBoxLayout(self.sub_pestanas)
-        sp.setContentsMargins(0, 0, 0, 0)
+        sp.setContentsMargins(0, 4, 0, 0)
         sp.setSpacing(20)
         grupo = QButtonGroup(self)
         grupo.setExclusive(True)
@@ -10949,10 +11038,12 @@ class VentanaPrincipal(QMainWindow):
         # 2.16: junto al título, el programa que se ve, como botón: un clic y se cambia (el dueño quedó en CineSlide sin
         # darse cuenta y creyó que sus clientes y ventas no cargaban)
         fila_titulo = QHBoxLayout()
-        fila_titulo.setSpacing(12)
+        fila_titulo.setSpacing(SEPARA_PRODUCTO)
         fila_titulo.addWidget(self.lbl_titulo)
         self.btn_producto = QPushButton()
         self.btn_producto.setObjectName('botonProducto')
+        self.btn_producto.setIconSize(QSize(13, 13))
+        self.btn_producto.setLayoutDirection(Qt.LayoutDirection.RightToLeft)   # (la flecha, a la derecha del nombre)
         self.btn_producto.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_producto.setToolTip('El programa que estás viendo: cada uno tiene sus propias ventas y clientes. '
                                      'Clic para cambiar.')
@@ -11080,6 +11171,8 @@ class VentanaPrincipal(QMainWindow):
         margenes = self._cuerpo.contentsMargins()
         fm = QFontMetrics(self.lbl_titulo.font())
         izquierda = margenes.left() + max(fm.horizontalAdvance(TITULOS.get(c, texto)) for c, _i, texto in PAGINAS)
+        # (2.18: y junto al título, el botón del programa: con un nombre largo, la isla lo tapaba en una ventana angosta)
+        izquierda += SEPARA_PRODUCTO + self.btn_producto.sizeHint().width()
         derecha = margenes.right() + max(self.btn_exportar.sizeHint().width(), self.btn_informe_err.sizeHint().width())
         return izquierda + HOLGURA_ISLA, derecha + HOLGURA_ISLA
 
@@ -12111,13 +12204,11 @@ class VentanaPrincipal(QMainWindow):
     def actualizar_app(self):
         """«Actualizar ahora»: baja el instalador (con su avance), comprueba la huella, lo instala y la app se vuelve a
         abrir sola. Va en un hilo propio (no en la cola de la API: un archivo de 40 MB la tendría parada)."""
-        import tempfile
-        import threading
         app, plataforma = self.app_nueva, plataforma_app()
         if not app or self.cliente is None or self.solo_lectura:
             return
         archivo = app['archivos'][plataforma]
-        destino = Path(tempfile.mkdtemp(prefix='ccventas-nueva-')) / Path(archivo['archivo']).name
+        destino = Path(tempfile.mkdtemp(prefix='ccventas-nueva-', dir=carpeta_temporal())) / Path(archivo['archivo']).name
         d = VentanaInstalando(f'Actualizando a la {texto_version(app["version"])}', self)
         self._dialogo_nueva = d
         cliente, propia = self._cliente_app(), app_en_uso()
@@ -12379,6 +12470,12 @@ class VentanaPrincipal(QMainWindow):
             self._cargar_cupones(forzar)
         elif self.pagina == 'errores':
             self._cargar_errores(forzar)
+        # 2.18: el contador de Clientes sale de sus versiones y sus errores: al cambiar de programa (o abrir la app) en otra
+        # página, no se cargaban y el número no salía hasta entrar a Clientes o al Resumen. Solo la primera vez.
+        if self.versiones is None and self.pagina not in ('resumen', 'versiones', 'clientes'):
+            self._cargar_versiones()
+            if self.servidor_errores is not False and self.pagina != 'errores':
+                self._cargar_errores()
 
     def _pedir(self, nombre, funcion, al_listo, al_fallar=None):
         """Una carga de la página: con su número (lo que llegue de una vieja no cuenta) y su clave en la cola."""
@@ -14066,10 +14163,14 @@ class VentanaPrincipal(QMainWindow):
         self.lbl_titulo.setText(TITULOS.get(padre) or next(t for clave, _i, t in PAGINAS if clave == padre))
         producto = self.config.producto
         if hasattr(self, 'btn_producto'):
-            self.btn_producto.setText(f'{PRODUCTOS[producto][0]}  ▾')
+            self.btn_producto.setText(f'{PRODUCTOS[producto][0]} ')
+            self.btn_producto.setIcon(icono('abajo', TEXTO_SUAVE if producto == 'cinecaptions' else '#d9ccff', 13))
             self.btn_producto.setProperty('otro', producto != 'cinecaptions')   # (en otro programa, resaltado)
             self.btn_producto.style().unpolish(self.btn_producto)
             self.btn_producto.style().polish(self.btn_producto)
+            if getattr(self, '_producto_medido', producto) != producto:   # (otro nombre, otro ancho: la isla se acomoda)
+                self.barra.acomodar()
+            self._producto_medido = producto
 
     def abrir_informe_soporte(self):
         """2.16: ⚙ › «Informe para soporte…»: el registro y los datos del equipo, listos para copiar y mandar."""
@@ -15210,8 +15311,9 @@ def aplicar_dmg(dmg, app_destino, avance=None):
 
 def acceso_en_escritorio():
     """Windows: ¿hay acceso directo de la app en el escritorio? (al actualizar, el instalador lo deja como estaba)."""
-    escritorio = Path(os.environ.get('USERPROFILE') or Path.home()) / 'Desktop'
-    return (escritorio / f'{APP}.lnk').exists()
+    # 2.18: el escritorio que diga Windows: movido a OneDrive o a otro disco, no se encontraba y se perdía el acceso directo
+    escritorio = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+    return (Path(escritorio or Path.home() / 'Desktop') / f'{APP}.lnk').exists()
 
 
 def ordenes_actualizar(instalador, plataforma, app=None):
@@ -15222,6 +15324,8 @@ def ordenes_actualizar(instalador, plataforma, app=None):
         orden = [str(instalador), '/silencioso', '/abrir']
         if not acceso_en_escritorio():
             orden.append('/sinescritorio')
+        if casa() is not None:   # (2.18: la versión nueva, en la misma carpeta)
+            orden += ['/carpeta', str(casa())]
         return orden
     return ['/bin/sh', '-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2"', 'reabrir',
             str(os.getpid()), str(app)]
@@ -15391,6 +15495,7 @@ def main(argv=None):
     anotar_mensajes_qt()
     config = Configuracion()
     if not captura:
+        limpiar_descargas()
         REGISTRO.anotar('INICIO', f'{datos_del_equipo()} · programa {config.producto} · '
                                   f'{urllib.parse.urlsplit(api or config.api).hostname} · carpeta {carpeta_programa()}')
     # --captura es SOLO LECTURA: el cliente de la API ni siquiera deja salir una acción que cambie algo o mande correos
